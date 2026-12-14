@@ -24,6 +24,7 @@ class PartyQmlTests(unittest.TestCase):
             for source in ROOT.iterdir():
                 if source.suffix in ('.qml', '.js', '.png'):
                     shutil.copyfile(source, plugin / source.name)
+            shutil.copytree(ROOT / 'theme-sync', plugin / 'theme-sync')
             # Offscreen Qt cannot create a Wayland layer-shell window. Keep the
             # real panel and controls, replacing only that platform host.
             (plugin / 'PartyTestWindow.qml').write_text('''import QtQuick
@@ -161,8 +162,15 @@ ShellRoot {
       } else if (phase === 6) {
         if (!loader.item) { Qt.exit(19); return }
         panel.expandedSceneMenus = ({})
+      } else if (phase === 7) {
+        if (loader.item || panel.themeHookPresent) { Qt.exit(20); return }
+        var setup = findButton(panel, "Theme hook missing · Install hook")
+        if (!setup) { Qt.exit(21); return }
+        setup.clicked()
+      } else if (phase < 45 && !panel.themeHookPresent) {
+        // Allow the installer process and FileView reload to finish.
       } else {
-        if (loader.item) { Qt.exit(20); return }
+        if (!panel.themeHookPresent || !panel.roomSyncOn("room")) { Qt.exit(22); return }
         Qt.quit()
       }
       phase++

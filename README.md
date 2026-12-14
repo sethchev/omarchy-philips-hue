@@ -293,11 +293,10 @@ Diagnostic labels never display raw bridge response bodies or transport URLs.
 
 ## Syncing lights with the omarchy theme
 
-> **Requires thpm (Theme Hook Plugin Manager, `io.github.oldjobobo.thpm`).**
-> Theme sync drives off the `theme-set` hook chain, which thpm manages and which
-> sources its environment from `~/.local/share/thpm/lib/theme-env.sh`. Without
-> thpm installed, the `45-hue.sh` hook does not run and lights stay on their
-> last color. Install the thpm plugin before enabling theme sync.
+Omarchy runs the Hue hook directly on theme changes. If the hook is missing,
+select **Theme hook missing · Install hook** in the Hue panel. Manual color
+controls remain available while the hook is missing or global sync is disabled.
+Your saved room preferences take effect when automatic sync is available.
 
 A theme-set hook (`45-hue.sh`, vendored in `theme-sync/`) recolors every
 room/zone from the active theme whenever you run `omarchy theme set`: either

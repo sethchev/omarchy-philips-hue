@@ -162,7 +162,7 @@ class ConfigurationTests(unittest.TestCase):
             omarchy.write_text('#!/bin/sh\nexit 0\n')
             omarchy.chmod(0o755)
             config_home = fixture / "config ' quoted"
-            env = {**os.environ, 'PATH': str(binary) + os.pathsep + os.environ['PATH'], 'XDG_CONFIG_HOME': str(config_home)}
+            env = {**os.environ, 'PATH': str(binary) + os.pathsep + os.environ['PATH'], 'HOME': directory, 'XDG_CONFIG_HOME': str(config_home)}
             script = ROOT / 'theme-sync/enable-theme-sync.sh'
             subprocess.run(['bash', str(script)], env=env, check=True, capture_output=True)
             config = config_home / 'omarchy/settings/hue-theme.json'
@@ -171,3 +171,31 @@ class ConfigurationTests(unittest.TestCase):
             config.write_text('{"enabled": false}')
             subprocess.run(['bash', str(script)], env=env, check=True, capture_output=True)
             self.assertEqual(json.loads(config.read_text()), {'enabled': False})
+
+    @unittest.skipUnless(Path('/usr/share/omarchy/bin/omarchy-hook').is_file(), 'Requires Omarchy hook runner')
+    def test_reinstall_preserves_old_hooks_outside_dispatch_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            env = {**os.environ, 'HOME': directory, 'XDG_CONFIG_HOME': str(home / 'config'),
+                   'XDG_STATE_HOME': str(home / 'state')}
+            hooks = home / '.config/omarchy/hooks/theme-set.d'
+            hooks.mkdir(parents=True)
+            (hooks / '45-hue.sh').write_text('echo old-hook')
+            (hooks / '45-hue.sh.bak.1234').write_text('echo previous-backup')
+            installer = ROOT / 'theme-sync/enable-theme-sync.sh'
+            for _ in range(2):
+                subprocess.run(['bash', str(installer)], env=env, check=True, capture_output=True)
+            self.assertEqual([file.name for file in hooks.iterdir()], ['45-hue.sh'])
+            self.assertEqual((hooks / '45-hue.sh').read_bytes(), (installer.parent / '45-hue.sh').read_bytes())
+            backups = home / 'state/omarchy/hue-hook-backups'
+            self.assertEqual(sorted(file.read_text() for file in backups.glob('*/*')),
+                             ['echo old-hook', 'echo previous-backup'])
+            plugin = home / 'config/omarchy/plugins/omarchy-philips-hue'
+            plugin.mkdir(parents=True)
+            (plugin / 'hue-api.py').write_text('import sys; print(sys.argv[1:], file=open("calls", "a"))')
+            settings = home / 'state/omarchy/settings'
+            settings.mkdir(parents=True)
+            (settings / 'hue.json').touch()
+            subprocess.run(['/usr/share/omarchy/bin/omarchy-hook', 'theme-set', 'example'],
+                           env=env, cwd=home, check=True)
+            self.assertEqual((home / 'calls').read_text().splitlines(), ["['theme-sync', 'example']"])

@@ -3,7 +3,7 @@ set -euo pipefail
 
 STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/settings/hue.json"
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/settings/hue-theme.json"
-HOOK_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set.d/45-hue.sh"
+HOOK_FILE="$HOME/.config/omarchy/hooks/theme-set.d/45-hue.sh"
 
 removed=0
 

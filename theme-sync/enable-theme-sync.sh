@@ -7,7 +7,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 HOOK_SRC="$HERE/45-hue.sh"
 CONFIG_SRC="$HERE/hue-theme.json"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
-HOOK_DIR="$CONFIG_HOME/omarchy/hooks/theme-set.d"
+HOOK_DIR="$HOME/.config/omarchy/hooks/theme-set.d"
 CONFIG_DIR="$CONFIG_HOME/omarchy/settings"
 HOOK_DEST="$HOOK_DIR/45-hue.sh"
 CONFIG_DEST="$CONFIG_DIR/hue-theme.json"
@@ -16,17 +16,33 @@ CONFIG_DEST="$CONFIG_DIR/hue-theme.json"
 
 mkdir -p "$HOOK_DIR" "$CONFIG_DIR"
 
-if [[ -f "$HOOK_DEST" ]] && [[ ! -L "$HOOK_DEST" ]]; then
-  backup="$HOOK_DEST.bak.$(date +%s)"
-  [[ ! -L "$backup" ]] || rm "$backup"
-  cp -f "$HOOK_DEST" "$backup"
-  echo "Backed up existing hook to $backup"
-fi
+# Omarchy runs every non-sample file in the hook directory, including .bak files.
+backup_dir=""
+prepare_backup() {
+  if [[ -z "$backup_dir" ]]; then
+    local parent="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/hue-hook-backups"
+    mkdir -p "$parent"
+    backup_dir=$(mktemp -d "$parent/install.XXXXXXXX")
+    echo "Saving previous hooks in $backup_dir"
+  fi
+}
+
+for legacy in "$HOOK_DEST".bak.*; do
+  if [[ -f "$legacy" && ! -L "$legacy" && ${legacy##*.} =~ ^[0-9]+$ ]]; then
+    prepare_backup
+    mv -- "$legacy" "$backup_dir/"
+  fi
+done
 
 if [[ -L "$HOOK_DEST" ]]; then
-  rm "$HOOK_DEST"
+  rm -- "$HOOK_DEST"
+elif [[ -f "$HOOK_DEST" ]] && ! cmp -s "$HOOK_SRC" "$HOOK_DEST"; then
+  prepare_backup
+  cp -- "$HOOK_DEST" "$backup_dir/"
 fi
-omarchy hook install theme-set "$HOOK_SRC"
+if ! cmp -s "$HOOK_SRC" "$HOOK_DEST"; then
+  omarchy hook install theme-set "$HOOK_SRC"
+fi
 
 if [[ -L "$CONFIG_DEST" ]]; then
   rm "$CONFIG_DEST"
