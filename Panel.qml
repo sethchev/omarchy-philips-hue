@@ -941,6 +941,8 @@ Panel {
               spacing: Style.space(2)
 
               Text {
+                objectName: "huePanelTitle"
+                textFormat: Text.PlainText
                 text: "Hue Lights" + (root.currentThemeName ? " (" + root.currentThemeName + ")" : "")
                 color: root.bar.foreground
                 font.family: root.bar.fontFamily

@@ -97,6 +97,10 @@ ShellRoot {
   Timer {
     interval: 300; running: true
     onTriggered: {
+      var title = findObject(panel, "huePanelTitle")
+      if (!title || title.textFormat !== Text.PlainText || title.text !== "Hue Lights (<b>Blue</b>)") {
+        Qt.exit(23); return
+      }
       var arrange = findButton(panel, "Arrange party light order")
       if (!arrange || !arrange.focusable) { Qt.exit(2); return }
       arrange.clicked()
@@ -182,6 +186,9 @@ ShellRoot {
                 'import json, sys\nfrom pathlib import Path\n'
                 'with Path(__file__).with_name("calls.jsonl").open("a") as output:\n'
                 '    output.write(json.dumps(sys.argv[1:]) + "\\n")\n')
+            current = fixture / 'state/omarchy/current'
+            current.mkdir(parents=True)
+            (current / 'theme.name').write_text('<b>Blue</b>')
             env = {**os.environ, 'HOME': directory, 'XDG_CONFIG_HOME': str(fixture / 'config'),
                    'XDG_STATE_HOME': str(fixture / 'state'), 'XDG_RUNTIME_DIR': str(fixture / 'runtime'),
                    'QT_QPA_PLATFORM': 'offscreen', 'QT_QUICK_BACKEND': 'software', 'GSETTINGS_BACKEND': 'memory'}
