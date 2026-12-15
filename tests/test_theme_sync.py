@@ -182,10 +182,13 @@ class ConfigurationTests(unittest.TestCase):
             hooks.mkdir(parents=True)
             (hooks / '45-hue.sh').write_text('echo old-hook')
             (hooks / '45-hue.sh.bak.1234').write_text('echo previous-backup')
+            custom = hooks / '45-hue.sh.bak.custom.1'
+            custom.write_text('# custom hook')
             installer = ROOT / 'theme-sync/enable-theme-sync.sh'
             for _ in range(2):
                 subprocess.run(['bash', str(installer)], env=env, check=True, capture_output=True)
-            self.assertEqual([file.name for file in hooks.iterdir()], ['45-hue.sh'])
+            self.assertEqual(sorted(file.name for file in hooks.iterdir()), ['45-hue.sh', custom.name])
+            self.assertEqual(custom.read_text(), '# custom hook')
             self.assertEqual((hooks / '45-hue.sh').read_bytes(), (installer.parent / '45-hue.sh').read_bytes())
             backups = home / 'state/omarchy/hue-hook-backups'
             self.assertEqual(sorted(file.read_text() for file in backups.glob('*/*')),

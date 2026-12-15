@@ -28,7 +28,7 @@ prepare_backup() {
 }
 
 for legacy in "$HOOK_DEST".bak.*; do
-  if [[ -f "$legacy" && ! -L "$legacy" && ${legacy##*.} =~ ^[0-9]+$ ]]; then
+  if [[ -f "$legacy" && ! -L "$legacy" && ${legacy#"$HOOK_DEST".bak.} =~ ^[0-9]+$ ]]; then
     prepare_backup
     mv -- "$legacy" "$backup_dir/"
   fi
