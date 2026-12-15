@@ -17,6 +17,7 @@ from contextlib import contextmanager
 import hue_client as hue
 from hue_transport import DeadlineExceeded, operation_deadline
 
+THEME_HOOK = Path.home() / ".config/omarchy/hooks/theme-set.d/45-hue.sh"
 INTERVAL = 1.5
 DIRECTORY = hue.STATE_HOME / "omarchy/hue-party"
 STATUS = DIRECTORY / "status.json"
@@ -180,7 +181,8 @@ class Party:
                         failures.append(error)
         if session and restore:
             settings = hue.read_theme_config()
-            if settings.get("enabled", True) and settings.get("themeSync", {}).get(room_id, True):
+            if (settings.get("enabled", True) and settings.get("themeSync", {}).get(room_id, True)
+                    and THEME_HOOK.is_file() and os.access(THEME_HOOK, os.R_OK)):
                 hue.theme_sync(room_id=room_id)
             else:
                 state = self.client.get_state()
