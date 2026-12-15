@@ -114,13 +114,13 @@ Panel {
   }
 
   function open() {
+    themeHookFile.reload()
     root.controller.show()
     root.refresh()
   }
 
   function openFromHotkey() {
-    root.controller.show()
-    root.refresh()
+    root.open()
   }
 
   function close() {
@@ -412,6 +412,7 @@ Panel {
   }
 
   function applyThemeSettings(parsed) {
+    root.themeSyncEnabled = parsed.enabled !== false
     root.themeSync = parsed.themeSync || {}
     root.favoriteRooms = parsed.favoriteRooms || {}
     root.partyOrder = root.lightClone(parsed.partyOrder || {}, root.pendingPartyOrder || {})
@@ -445,6 +446,7 @@ Panel {
   }
 
   function toggleThemeSync(roomId) {
+    if (!root.themeHookPresent || !root.themeSyncEnabled) return
     var settings = JSON.parse(JSON.stringify(root.themeSync))
     var turningOn = settings[roomId] === false
     settings[roomId] = turningOn
@@ -461,7 +463,7 @@ Panel {
   }
 
   function roomSyncOn(roomId) {
-    return root.themeSync[roomId] !== false
+    return root.themeHookPresent && root.themeSyncEnabled && root.themeSync[roomId] !== false
   }
 
   // Effective scene-mode state for a room: per-room override, else the global
@@ -667,6 +669,10 @@ Panel {
       root.actionError = diagnostic.label + ". " + diagnostic.hint
       themeConfigFile.reload()
     }
+    if (context.installHook) {
+      themeHookFile.reload()
+      if (failed) root.actionError = "Could not install the Hue theme hook."
+    }
     if (context.sceneName && root.currentAction.id === root.sceneActionId) {
       root.sceneStatus = failed ? "Could not apply " + context.sceneName : "Applied " + context.sceneName
       sceneStatusTimer.restart()
@@ -703,6 +709,16 @@ Panel {
     onLoaded: root.currentThemeName = String(text()).trim()
   }
 
+  property bool themeHookPresent: false
+  property bool themeSyncEnabled: true
+  property FileView themeHookFile: FileView {
+    path: Quickshell.env("HOME") + "/.config/omarchy/hooks/theme-set.d/45-hue.sh"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.themeHookPresent = true
+    onLoadFailed: root.themeHookPresent = false
+  }
   property var themeSync: ({})
   property var partyRooms: ({})
   property var musicRooms: ({})
@@ -925,6 +941,8 @@ Panel {
               spacing: Style.space(2)
 
               Text {
+                objectName: "huePanelTitle"
+                textFormat: Text.PlainText
                 text: "Hue Lights" + (root.currentThemeName ? " (" + root.currentThemeName + ")" : "")
                 color: root.bar.foreground
                 font.family: root.bar.fontFamily
@@ -950,6 +968,26 @@ Panel {
             height: Style.spacing.hairline
             color: root.bar.foreground
             opacity: 0.12
+          }
+
+          Button {
+            width: parent.width
+            visible: root.config !== null && root.themeSyncEnabled && !root.themeHookPresent
+            text: "Theme hook missing · Install hook"
+            focusable: true
+            onClicked: {
+              var url = Qt.resolvedUrl("theme-sync/enable-theme-sync.sh").toString()
+              root.runAction(["bash", decodeURIComponent(url.replace("file://", ""))], { installHook: true })
+            }
+          }
+
+          Text {
+            width: parent.width
+            visible: root.config !== null && !root.themeSyncEnabled
+            text: "Theme sync is disabled in hue-theme.json"
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
           }
 
           Column {
@@ -1271,7 +1309,8 @@ Panel {
                   InlineToggle {
                     width: syncRow.sceneUsable ? (parent.width - parent.spacing) / 2 : parent.width
                     label: "Theme Sync"
-                    checked: root.themeSync[modelData.id] !== false
+                    enabled: root.themeHookPresent && root.themeSyncEnabled
+                    checked: root.roomSyncOn(modelData.id)
                     foreground: root.bar.foreground
                     accent: Commons.Color.accent
                     fontFamily: root.bar.fontFamily
@@ -1685,7 +1724,8 @@ Panel {
                       visible: modelData.on
                       width: parent.width
                       label: "Theme Sync"
-                      checked: root.themeSync[modelData.id] !== false
+                      enabled: root.themeHookPresent && root.themeSyncEnabled
+                      checked: root.roomSyncOn(modelData.id)
                       foreground: root.bar.foreground
                       accent: Commons.Color.accent
                       fontFamily: root.bar.fontFamily

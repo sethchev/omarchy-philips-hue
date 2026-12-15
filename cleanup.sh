@@ -3,7 +3,7 @@ set -euo pipefail
 
 STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/settings/hue.json"
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/settings/hue-theme.json"
-HOOK_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set.d/45-hue.sh"
+HOOK_FILE="$HOME/.config/omarchy/hooks/theme-set.d/45-hue.sh"
 
 removed=0
 
@@ -14,21 +14,24 @@ secure_remove() {
     rm "$f"
     return 0
   fi
-  local owner
-  owner=$(stat -c '%U' "$f" 2>/dev/null || true)
-  if [[ "$owner" == "$USER" ]]; then
-    python3 -c "
-import os, stat
+  python3 - "$f" <<'PYTHON' || true
+import os
+import stat
+import sys
+
 try:
-    st = os.lstat('''$f''')
-    if stat.S_ISREG(st.st_mode) and st.st_size > 0:
-        fd = os.open('''$f''', os.O_WRONLY | os.O_NOFOLLOW)
-        os.write(fd, b'\x00' * st.st_size)
-        os.close(fd)
-except Exception:
+    fd = os.open(sys.argv[1], os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "wb") as stream:
+        info = os.fstat(fd)
+        if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1:
+            remaining = info.st_size
+            while remaining:
+                size = min(remaining, 65536)
+                stream.write(bytes(size))
+                remaining -= size
+except OSError:
     pass
-" 2>/dev/null || true
-  fi
+PYTHON
   rm "$f"
 }
 

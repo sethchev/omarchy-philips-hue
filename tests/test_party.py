@@ -31,6 +31,7 @@ class PartyTests(unittest.TestCase):
         self.addCleanup(ipc.stop)
         for module, key, value in ((party, 'DIRECTORY', self.directory),
                                    (party, 'STATUS', self.directory / 'status.json'),
+                                   (party, 'THEME_HOOK', self.directory / '45-hue.sh'),
                                    (hue, 'CONFIG_FILE', self.directory / 'config.json'),
                                    (cli, 'CONFIG_FILE', self.directory / 'config.json')):
             patch = mock.patch.object(module, key, value)
@@ -231,7 +232,18 @@ class PartyTests(unittest.TestCase):
         for call in self.client.put_light.call_args_list:
             self.assertEqual(call.args[1], {'hue': 1234, 'sat': 100, 'transitiontime': 5})
 
+    def test_missing_hook_restores_manual_colors_with_default_room_preferences(self):
+        hue.write_json_secure(hue.CONFIG_FILE, {})
+        with mock.patch.object(hue, 'theme_sync') as sync:
+            self.engine.start('room')
+            self.engine.stop('room')
+            sync.assert_not_called()
+        self.assertEqual(self.client.put_light.call_count, 3)
+        for call in self.client.put_light.call_args_list:
+            self.assertEqual(call.args[1], {'hue': 1234, 'sat': 100, 'transitiontime': 5})
+
     def test_stopping_synced_party_reapplies_theme_after_releasing_ownership(self):
+        party.THEME_HOOK.touch()
         hue.write_json_secure(hue.CONFIG_FILE, {})
         self.engine.start('room')
         def sync(**kwargs):

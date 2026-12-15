@@ -20,7 +20,7 @@ function harness() {
     musicOptionsTimer: timers(),
     configFile: { reload() {} }, themeConfigFile: { count: 0, reload() { this.count++; } },
     root: {
-      config: {apiVersion: 'v2'}, lightsById: {}, allControlId: '', rooms: [], scenes: [],
+      themeHookPresent: true, themeSyncEnabled: true, config: {apiVersion: 'v2'}, lightsById: {}, allControlId: '', rooms: [], scenes: [],
       roomsWithLights: [], orphanLights: [], pickerOpenById: {}, favoriteRooms: {},
       maxQueuedActions: 16, actionQueue: [], currentAction: null, stateRevision: 0, pendingFetches: 0,
       fetchScheduled: false, refreshRequested: false, loading: false,
@@ -296,6 +296,23 @@ test('queue admission preserves the FIFO, permits tail replacement, and rejects 
   assert.equal(h.actionProc.command[5], 'write-theme-config');
   completeAction(h);
   assert.equal(h.actionProc.command[5], 'sync-room');
+});
+
+test('unavailable theme sync keeps room preferences and allows manual color', () => {
+  const h = harness();
+  h.root.applyThemeSettings({themeSync: {4: true, 5: false}});
+  h.root.themeHookPresent = false;
+  assert.equal(h.root.roomSyncOn('4'), false);
+  h.root.toggleThemeSync('4');
+  assert.equal(h.root.themeSync['4'], true);
+  h.root.applyThemeSettings({enabled: false, themeSync: h.root.themeSync});
+  h.root.themeHookPresent = true;
+  assert.equal(h.root.roomSyncOn('4'), false);
+  h.root.toggleThemeSync('5');
+  assert.equal(h.root.currentAction, null);
+  h.root.applyThemeSettings({enabled: true, themeSync: h.root.themeSync});
+  assert.equal(h.root.roomSyncOn('4'), true);
+  assert.equal(h.root.roomSyncOn('5'), false);
 });
 
 test('rejected music drafts preserve queued favorites and admitted music options', () => {

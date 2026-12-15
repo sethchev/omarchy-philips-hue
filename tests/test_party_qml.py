@@ -24,6 +24,7 @@ class PartyQmlTests(unittest.TestCase):
             for source in ROOT.iterdir():
                 if source.suffix in ('.qml', '.js', '.png'):
                     shutil.copyfile(source, plugin / source.name)
+            shutil.copytree(ROOT / 'theme-sync', plugin / 'theme-sync')
             # Offscreen Qt cannot create a Wayland layer-shell window. Keep the
             # real panel and controls, replacing only that platform host.
             (plugin / 'PartyTestWindow.qml').write_text('''import QtQuick
@@ -96,6 +97,10 @@ ShellRoot {
   Timer {
     interval: 300; running: true
     onTriggered: {
+      var title = findObject(panel, "huePanelTitle")
+      if (!title || title.textFormat !== Text.PlainText || title.text !== "Hue Lights (<b>Blue</b>)") {
+        Qt.exit(23); return
+      }
       var arrange = findButton(panel, "Arrange party light order")
       if (!arrange || !arrange.focusable) { Qt.exit(2); return }
       arrange.clicked()
@@ -161,8 +166,15 @@ ShellRoot {
       } else if (phase === 6) {
         if (!loader.item) { Qt.exit(19); return }
         panel.expandedSceneMenus = ({})
+      } else if (phase === 7) {
+        if (loader.item || panel.themeHookPresent) { Qt.exit(20); return }
+        var setup = findButton(panel, "Theme hook missing · Install hook")
+        if (!setup) { Qt.exit(21); return }
+        setup.clicked()
+      } else if (phase < 45 && !panel.themeHookPresent) {
+        // Allow the installer process and FileView reload to finish.
       } else {
-        if (loader.item) { Qt.exit(20); return }
+        if (!panel.themeHookPresent || !panel.roomSyncOn("room")) { Qt.exit(22); return }
         Qt.quit()
       }
       phase++
@@ -174,6 +186,9 @@ ShellRoot {
                 'import json, sys\nfrom pathlib import Path\n'
                 'with Path(__file__).with_name("calls.jsonl").open("a") as output:\n'
                 '    output.write(json.dumps(sys.argv[1:]) + "\\n")\n')
+            current = fixture / 'state/omarchy/current'
+            current.mkdir(parents=True)
+            (current / 'theme.name').write_text('<b>Blue</b>')
             env = {**os.environ, 'HOME': directory, 'XDG_CONFIG_HOME': str(fixture / 'config'),
                    'XDG_STATE_HOME': str(fixture / 'state'), 'XDG_RUNTIME_DIR': str(fixture / 'runtime'),
                    'QT_QPA_PLATFORM': 'offscreen', 'QT_QUICK_BACKEND': 'software', 'GSETTINGS_BACKEND': 'memory'}
