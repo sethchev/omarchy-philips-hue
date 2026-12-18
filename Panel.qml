@@ -115,6 +115,7 @@ Panel {
 
   function open() {
     themeHookFile.reload()
+    partyStatusFile.reload()
     root.controller.show()
     root.refresh()
   }
@@ -335,7 +336,7 @@ Panel {
   }
 
   function toggleMusic(roomId) {
-    root.runAction(HueApi.apiCmd(["party", root.musicOn(roomId) ? "music-stop" : "music-start", roomId]))
+    root.runAction(HueApi.apiCmd(["party", root.musicOn(roomId) ? "music-stop" : "music-start", roomId]), { refreshParty: true })
   }
 
   function musicOption(roomId, key) {
@@ -379,7 +380,7 @@ Panel {
   }
 
   function toggleParty(roomId) {
-    root.runAction(HueApi.apiCmd(["party", root.partyOn(roomId) ? "stop" : "start", roomId]))
+    root.runAction(HueApi.apiCmd(["party", root.partyOn(roomId) ? "stop" : "start", roomId]), { refreshParty: true })
   }
 
   function partyLights(room) {
@@ -669,7 +670,11 @@ Panel {
       root.actionError = diagnostic.label + ". " + diagnostic.hint
       themeConfigFile.reload()
     }
+    // On first pairing the worker creates its directory after FileView starts.
+    // The worker publishes status before acknowledging each command.
+    if (context.refreshParty) partyStatusFile.reload()
     if (context.installHook) {
+      themeConfigFile.reload()
       themeHookFile.reload()
       if (failed) root.actionError = "Could not install the Hue theme hook."
     }
@@ -970,16 +975,17 @@ Panel {
             opacity: 0.12
           }
 
-          Button {
-            width: parent.width
+          component InstallThemeHook: Button {
             visible: root.config !== null && root.themeSyncEnabled && !root.themeHookPresent
-            text: "Theme hook missing · Install hook"
+            text: "Set up Theme Sync"
             focusable: true
             onClicked: {
               var url = Qt.resolvedUrl("theme-sync/enable-theme-sync.sh").toString()
               root.runAction(["bash", decodeURIComponent(url.replace("file://", ""))], { installHook: true })
             }
           }
+
+          InstallThemeHook { width: parent.width }
 
           Text {
             width: parent.width
@@ -1306,10 +1312,12 @@ Panel {
                   spacing: Style.space(1)
                   readonly property bool sceneUsable: root.roomSceneApplies(modelData)
 
+                  InstallThemeHook { width: parent.width }
+
                   InlineToggle {
+                    visible: root.themeHookPresent && root.themeSyncEnabled
                     width: syncRow.sceneUsable ? (parent.width - parent.spacing) / 2 : parent.width
                     label: "Theme Sync"
-                    enabled: root.themeHookPresent && root.themeSyncEnabled
                     checked: root.roomSyncOn(modelData.id)
                     foreground: root.bar.foreground
                     accent: Commons.Color.accent
@@ -1720,11 +1728,15 @@ Panel {
                       onClicked: root.toggleRoom(modelData.id, !modelData.on)
                     }
 
+                    InstallThemeHook {
+                      width: parent.width
+                      visible: modelData.on && root.themeSyncEnabled && !root.themeHookPresent
+                    }
+
                     InlineToggle {
-                      visible: modelData.on
+                      visible: modelData.on && root.themeHookPresent && root.themeSyncEnabled
                       width: parent.width
                       label: "Theme Sync"
-                      enabled: root.themeHookPresent && root.themeSyncEnabled
                       checked: root.roomSyncOn(modelData.id)
                       foreground: root.bar.foreground
                       accent: Commons.Color.accent

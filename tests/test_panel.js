@@ -18,6 +18,7 @@ function harness() {
     stateProc: { running: false }, actionProc: { running: false },
     pollTimer: timers(), resyncTimer: timers(), sceneStatusTimer: timers(),
     musicOptionsTimer: timers(),
+    partyStatusFile: { reload() {} },
     configFile: { reload() {} }, themeConfigFile: { count: 0, reload() { this.count++; } },
     root: {
       themeHookPresent: true, themeSyncEnabled: true, config: {apiVersion: 'v2'}, lightsById: {}, allControlId: '', rooms: [], scenes: [],

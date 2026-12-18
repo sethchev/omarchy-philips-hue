@@ -293,8 +293,8 @@ Diagnostic labels never display raw bridge response bodies or transport URLs.
 
 ## Syncing lights with the omarchy theme
 
-Omarchy runs the Hue hook directly on theme changes. If the hook is missing,
-select **Theme hook missing · Install hook** in the Hue panel. Manual color
+Omarchy runs the Hue hook directly on theme changes without a separate manager. On a fresh install,
+select **Set up Theme Sync** in the Hue panel. Manual color
 controls remain available while the hook is missing or global sync is disabled.
 Your saved room preferences take effect when automatic sync is available.
 

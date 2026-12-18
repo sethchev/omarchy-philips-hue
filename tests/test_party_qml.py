@@ -137,6 +137,7 @@ ShellRoot {
     }
   }
   Timer {
+    property bool started: false
     property int phase: -6
     interval: 100; repeat: true; running: true
     onTriggered: {
@@ -168,26 +169,44 @@ ShellRoot {
         panel.expandedSceneMenus = ({})
       } else if (phase === 7) {
         if (loader.item || panel.themeHookPresent) { Qt.exit(20); return }
-        var setup = findButton(panel, "Theme hook missing · Install hook")
+        var setup = findButton(panel, "Set up Theme Sync")
         if (!setup) { Qt.exit(21); return }
         setup.clicked()
       } else if (phase < 45 && !panel.themeHookPresent) {
         // Allow the installer process and FileView reload to finish.
       } else {
         if (!panel.themeHookPresent || !panel.roomSyncOn("room")) { Qt.exit(22); return }
-        Qt.quit()
+        if (!started) {
+          started = true
+          panel.toggleParty("room")
+        } else if (panel.partyOn("room")) {
+          Qt.quit()
+        } else if (phase > 65) {
+          console.error("Party switch failed to reflect worker status")
+          Qt.exit(24)
+        }
       }
       phase++
     }
   }
 }
 ''')
+            (plugin / 'hue_party.py').write_text('import sys; sys.stdin.read()')
             (plugin / 'hue-api.py').write_text(
-                'import json, sys\nfrom pathlib import Path\n'
+                'import json, os, sys\nfrom pathlib import Path\n'
                 'with Path(__file__).with_name("calls.jsonl").open("a") as output:\n'
-                '    output.write(json.dumps(sys.argv[1:]) + "\\n")\n')
+                '    output.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                '''
+if sys.argv[1:4] == ["party", "start", "room"]:
+    status = Path(os.environ["XDG_STATE_HOME"]) / "omarchy/hue-party/status.json"
+    status.parent.mkdir(parents=True, exist_ok=True)
+    status.write_text(json.dumps({"rooms": {"room": True}}))
+''')
             current = fixture / 'state/omarchy/current'
             current.mkdir(parents=True)
+            settings = current.parent / "settings"
+            settings.mkdir()
+            (settings / "hue.json").write_text(json.dumps({"bridgeIp": "127.0.0.1", "username": "fixture"}))
             (current / 'theme.name').write_text('<b>Blue</b>')
             env = {**os.environ, 'HOME': directory, 'XDG_CONFIG_HOME': str(fixture / 'config'),
                    'XDG_STATE_HOME': str(fixture / 'state'), 'XDG_RUNTIME_DIR': str(fixture / 'runtime'),
