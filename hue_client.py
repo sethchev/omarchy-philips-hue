@@ -957,6 +957,15 @@ def read_theme_config() -> dict:
                 raise HueError("Invalid Music Sync option")
         if options.get("idle", 0.10) > options.get("peak", 0.75):
             raise HueError("Between-beat brightness must not exceed on-beat brightness")
+    screen_options = cfg.get("screenOptions", {})
+    if not isinstance(screen_options, dict):
+        raise HueError("Invalid screenOptions settings")
+    for room, options in screen_options.items():
+        if not _SAFE_ID.fullmatch(str(room)) or not isinstance(options, dict):
+            raise HueError("Invalid screenOptions settings")
+        for key, value in options.items():
+            if key != "brightness" or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
+                raise HueError("Invalid Screen Sync option")
     order = cfg.get("partyOrder", {})
     if not isinstance(order, dict) or any(
         not _SAFE_ID.fullmatch(str(room)) or not isinstance(ids, list) or len(ids) > 256

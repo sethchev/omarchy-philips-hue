@@ -315,6 +315,7 @@ function roomColorLightCount(room) {
 // scenes, unrelated config writes, and other properties act as barriers.
 function actionReplaceKey(command) {
   if (command[2] === "write-music-options") return "music-options:" + command[3]
+  if (command[2] === "write-screen-options") return "screen-options:" + command[3]
   if (command[2] !== "put-light" && command[2] !== "put-group") return ""
   var body = parseJsonObject(command[4])
   if (!isObject(body)) return ""

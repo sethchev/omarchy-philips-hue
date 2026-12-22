@@ -113,9 +113,11 @@ class Party:
                     "confidence": round(confidence, 2) if isinstance(confidence, (int, float)) and math.isfinite(confidence) else 0,
                     "locked": getattr(tracker, "locked", False) is True,
                 }
-        status = {"rooms": {key: True for key, session in self.sessions.items() if not session.get("music")},
+        status = {"rooms": {key: True for key, session in self.sessions.items()
+                            if not session.get("music") and not session.get("screen")},
             "lights": sorted({item for session in self.sessions.values() for item in session["members"]}),
             "musicRooms": {key: True for key, session in self.sessions.items() if session.get("music")},
+            "screenRooms": {key: True for key, session in self.sessions.items() if session.get("screen")},
             "musicBeats": beats,
             "musicTracking": tracking,
             "error": self.error}
@@ -138,9 +140,10 @@ class Party:
             raise hue.HueError("No switched-on, reachable color lights in this room")
         if room_id in self.sessions:
             session = self.sessions[room_id]
-            if session.get("music"):
+            if session.get("music") or session.get("screen"):
                 self.stop(room_id, restore=False)
-                del session["music"]
+                session.pop("music", None)
+                session.pop("screen", None)
                 session["started"] = self.clock()
                 self.sessions[room_id] = session
                 if publish:
@@ -157,12 +160,12 @@ class Party:
 
     def stop(self, room_id, restore=True):
         session = self.sessions.get(room_id)
-        was_music = bool(session and session.get("music"))
+        was_stream = bool(session and (session.get("music") or session.get("screen")))
         cleanup_error = None
         try:
-            if session and session.get("music"):
+            if session and (session.get("music") or session.get("screen")):
                 try:
-                    session["music"].close()
+                    (session.get("music") or session.get("screen")).close()
                 except BaseException as error:
                     # Cleanup must not skip restoration; re-raised below.
                     cleanup_error = error
@@ -170,7 +173,7 @@ class Party:
             self.sessions.pop(room_id, None)
             self.publish()
         failures = []
-        if was_music:
+        if was_stream:
             state = self.client.get_state()
             for key, original in session["original"].items():
                 light = state["lights"].get(key, {})
@@ -204,6 +207,8 @@ class Party:
         from hue_music import MusicSession
         if self.sessions.get(room_id, {}).get("music"):
             return
+        if any(session.get("screen") for session in self.sessions.values()):
+            raise hue.HueError("Another Hue Entertainment stream is active; stop Screen Sync first")
         if any(session.get("music") for session in self.sessions.values()):
             raise hue.HueError("Music Sync is already active; stop it before switching rooms")
         existed = room_id in self.sessions
@@ -222,8 +227,32 @@ class Party:
         if session and session.get("music"):
             self.stop(room_id)
 
+    def start_screen(self, room_id):
+        from hue_screen import ScreenSession
+        if self.sessions.get(room_id, {}).get("screen"):
+            return
+        if any(session.get("screen") for session in self.sessions.values()):
+            raise hue.HueError("Screen Sync is already active; stop it before switching rooms")
+        if self.has_music():
+            raise hue.HueError("Another Hue Entertainment stream is active; stop Music Sync first")
+        existed = room_id in self.sessions
+        self.start(room_id, publish=False)
+        try:
+            self.sessions[room_id]["screen"] = ScreenSession(room_id)
+        except BaseException:
+            if not existed:
+                self.sessions.pop(room_id, None)
+            self.publish()
+            raise
+        self.publish()
+
+    def stop_screen(self, room_id):
+        session = self.sessions.get(room_id)
+        if session and session.get("screen"):
+            self.stop(room_id)
+
     def stop_music_target(self, target_id):
-        if not any(session.get("music") for session in self.sessions.values()):
+        if not any(session.get("music") or session.get("screen") for session in self.sessions.values()):
             return
         state = self.client.get_state()
         # The panel's master toggle uses the bridge-wide control ID (v1 "0" or
@@ -237,14 +266,22 @@ class Party:
             members.update(key for key, light in state["lights"].items()
                            if target_id in (key, str(light.get("api_id") or key)))
         for room_id, session in list(self.sessions.items()):
-            if session.get("music") and (bridge_wide or members.intersection(session["members"])):
+            if (session.get("music") or session.get("screen")) and (bridge_wide or members.intersection(session["members"])):
                 self.stop(room_id, restore=False)
 
     def has_music(self):
         return any(session.get("music") for session in self.sessions.values())
 
+    def has_screen(self):
+        return any(session.get("screen") for session in self.sessions.values())
+
     def interval(self):
-        return 0.04 if self.has_music() else INTERVAL
+        if self.has_music():
+            return 0.04
+        if self.has_screen():
+            from hue_screen import FRAME_INTERVAL
+            return FRAME_INTERVAL
+        return INTERVAL
 
     def stop_overlapping(self, room_id):
         state = self.client.get_state() if self.sessions else {"groups": {}}
@@ -258,18 +295,20 @@ class Party:
 
     def frame(self):
         for room_id, session in list(self.sessions.items()):
-            if session.get("music"):
-                try:
-                    session["music"].frame()
-                except (hue.HueError, OSError, DeadlineExceeded):
-                    self.stop(room_id, restore=False)
-                    raise
-        # Ordinary parties keep their 1.5 s cadence alongside a 25 Hz music room.
+            for kind in ("music", "screen"):
+                if session.get(kind):
+                    try:
+                        session[kind].frame()
+                    except (hue.HueError, OSError, DeadlineExceeded):
+                        self.stop(room_id, restore=False)
+                        raise
+        # Ordinary parties keep their 1.5 s cadence alongside streamed rooms.
         now = self.clock()
-        if self.has_music() and now < getattr(self, "next_regular_frame", 0):
+        if (self.has_music() or self.has_screen()) and now < getattr(self, "next_regular_frame", 0):
             return
         self.next_regular_frame = now + INTERVAL
-        if self.sessions and all(session.get("music") for session in self.sessions.values()):
+        if self.sessions and all(session.get("music") or session.get("screen")
+                                 for session in self.sessions.values()):
             return
         settings = hue.read_theme_config()
         anchor = hue.accent_color()
@@ -385,6 +424,11 @@ def serve():
                                         party.start_music(room)
                                 elif operation == "music-stop":
                                     party.stop_music(room)
+                                elif operation == "screen-start":
+                                    with write_guard():
+                                        party.start_screen(room)
+                                elif operation == "screen-stop":
+                                    party.stop_screen(room)
                                 elif operation == "stop-music-target":
                                     with write_guard():
                                         party.stop_music_target(room)

@@ -339,6 +339,47 @@ Panel {
     root.runAction(HueApi.apiCmd(["party", root.musicOn(roomId) ? "music-stop" : "music-start", roomId]), { refreshParty: true })
   }
 
+  function screenOn(roomId) {
+    return !!root.screenRooms && root.screenRooms[roomId] === true
+  }
+
+  function toggleScreen(roomId) {
+    root.runAction(HueApi.apiCmd(["party", root.screenOn(roomId) ? "screen-stop" : "screen-start", roomId]), { refreshParty: true })
+  }
+
+  function screenOption(roomId, key) {
+    var options = (root.screenOptions || {})[roomId] || {}
+    return options[key] === undefined ? 0.7 : options[key]
+  }
+
+  function setScreenOption(roomId, key, value) {
+    if (key !== "brightness") return
+    var options = JSON.parse(JSON.stringify(root.screenOptions || {}))
+    if (!options[roomId]) options[roomId] = {}
+    options[roomId][key] = Math.round(Math.max(0.1, Math.min(1, value)) * 100) / 100
+    root.screenOptions = options
+    var pending = root.lightClone(root.pendingScreenOptions || {}, {})
+    pending[roomId] = options[roomId]
+    root.pendingScreenOptions = pending
+    if (!screenOptionsTimer.running) screenOptionsTimer.start()
+  }
+
+  function flushScreenOptions() {
+    var pending = root.pendingScreenOptions || {}
+    if (Object.keys(pending).length === 0) return
+    root.pendingScreenOptions = {}
+    var flushed = root.lightClone(root.flushedScreenOptions || {}, {})
+    var rejected = false
+    for (var roomId in pending) {
+      var options = pending[roomId]
+      if (root.runAction(HueApi.apiCmd(["write-screen-options", roomId, JSON.stringify(options)]),
+        { screenRoom: roomId, screenOptions: options })) flushed[roomId] = options
+      else rejected = true
+    }
+    root.flushedScreenOptions = flushed
+    if (rejected) root.screenOptions = root.lightClone(root.savedScreenOptions, flushed)
+  }
+
   function musicOption(roomId, key) {
     var options = (root.musicOptions || {})[roomId] || {}
     var defaults = { idle: 0.10, peak: 0.75, intensity: 0.5, timing: 0, pace: 1, sensitivity: 1 }
@@ -420,6 +461,9 @@ Panel {
     root.savedMusicOptions = parsed.musicOptions || {}
     root.musicOptions = root.lightClone(root.lightClone(root.savedMusicOptions,
       root.flushedMusicOptions || {}), root.pendingMusicOptions || {})
+    root.savedScreenOptions = parsed.screenOptions || {}
+    root.screenOptions = root.lightClone(root.lightClone(root.savedScreenOptions,
+      root.flushedScreenOptions || {}), root.pendingScreenOptions || {})
     root.sceneRooms = parsed.sceneRooms || {}
     root.sceneDefault = parsed.scene === true
   }
@@ -436,6 +480,19 @@ Panel {
         var flushed = root.lightClone(root.flushedMusicOptions, {})
         delete flushed[roomId]
         root.flushedMusicOptions = flushed
+      }
+    }
+    var screenRoomId = context.screenRoom
+    if (screenRoomId) {
+      if (!failed) {
+        var savedScreen = root.lightClone(root.savedScreenOptions, {})
+        savedScreen[screenRoomId] = context.screenOptions
+        root.savedScreenOptions = savedScreen
+      }
+      if (root.flushedScreenOptions[screenRoomId] === context.screenOptions) {
+        var flushedScreen = root.lightClone(root.flushedScreenOptions, {})
+        delete flushedScreen[screenRoomId]
+        root.flushedScreenOptions = flushedScreen
       }
     }
     var partyOrderRoom = context.partyOrderRoom
@@ -664,7 +721,7 @@ Panel {
     if (!root.currentAction || !actionProc.actionExited || !actionProc.actionOutputFinished) return
     var context = root.currentAction.context
     var failed = actionProc.actionExitCode !== 0
-    if (context.musicRoom || context.partyOrderRoom) root.clearOptimistic(context, failed)
+    if (context.musicRoom || context.screenRoom || context.partyOrderRoom) root.clearOptimistic(context, failed)
     if (failed) {
       var diagnostic = HueApi.connectionDiagnostic(actionProc.errorOutput, actionProc.actionExitCode, false)
       root.actionError = diagnostic.label + ". " + diagnostic.hint
@@ -733,6 +790,11 @@ Panel {
   property var savedMusicOptions: ({})
   property var pendingMusicOptions: ({})
   property var flushedMusicOptions: ({})
+  property var screenRooms: ({})
+  property var screenOptions: ({})
+  property var savedScreenOptions: ({})
+  property var pendingScreenOptions: ({})
+  property var flushedScreenOptions: ({})
   property var partyLightIds: []
   property var partyOrder: ({})
   property var pendingPartyOrder: ({})
@@ -760,6 +822,12 @@ Panel {
     onTriggered: root.flushMusicOptions()
   }
 
+  Timer {
+    id: screenOptionsTimer
+    interval: 150
+    onTriggered: root.flushScreenOptions()
+  }
+
   property FileView partyStatusFile: FileView {
     path: root.stateHome + "/omarchy/hue-party/status.json"
     watchChanges: true
@@ -771,6 +839,7 @@ Panel {
         root.partyRooms = partyProc.running ? status.rooms || {} : {}
         root.partyLightIds = partyProc.running ? status.lights || [] : []
         root.musicRooms = partyProc.running ? status.musicRooms || {} : {}
+        root.screenRooms = partyProc.running ? status.screenRooms || {} : {}
         root.musicBeats = partyProc.running ? status.musicBeats || {} : {}
         root.musicTracking = partyProc.running ? status.musicTracking || {} : {}
         root.partyError = partyProc.running ? status.error || "" : ""
@@ -788,6 +857,7 @@ Panel {
       root.partyRooms = {}
       root.partyLightIds = []
       root.musicRooms = {}
+      root.screenRooms = {}
       root.musicBeats = {}
       root.musicTracking = {}
       root.partyError = "Party Mode stopped; reconnecting…"
@@ -1393,7 +1463,7 @@ Panel {
                 Button {
                   visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0 && root.config !== null && !root.config.entertainmentPaired
                   width: parent.width
-                  text: "Pair music sync"
+                  text: "Pair Hue Entertainment"
                   focusable: true
                   onClicked: Quickshell.execDetached(["omarchy-launch-terminal", "python3", "-B", Qt.resolvedUrl("hue_entertainment.py").toString().replace("file://", ""), "pair"])
                 }
@@ -1436,6 +1506,61 @@ Panel {
                         : parent.modelData === "pace"
                         ? root.musicOption(roomColumn.modelData.id, parent.modelData).toFixed(2) + "×"
                         : Math.round(root.musicOption(roomColumn.modelData.id, parent.modelData) * 100) + "%"
+                      textFormat: Text.PlainText
+                      color: root.bar.foreground
+                      font.family: root.bar.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                  }
+                }
+
+                InlineToggle {
+                  objectName: "screenSync-" + roomColumn.modelData.id
+                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0 && root.config !== null && root.config.entertainmentPaired === true
+                  width: parent.width
+                  label: "Screen Sync (BETA)"
+                  description: "Mirror the screen's colors onto this room's lights"
+                  checked: root.screenOn(roomColumn.modelData.id)
+                  foreground: root.bar.foreground
+                  accent: Commons.Color.accent
+                  fontFamily: root.bar.fontFamily
+                  onClicked: root.toggleScreen(roomColumn.modelData.id)
+                }
+
+                Repeater {
+                  model: roomColumn.lightsOpen && root.screenOn(roomColumn.modelData.id) ? ["brightness"] : []
+                  Row {
+                    required property string modelData
+                    width: parent.width - Style.space(24)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: Style.space(8)
+                    Text {
+                      width: Style.space(106)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: "Brightness"
+                      textFormat: Text.PlainText
+                      color: root.bar.foreground
+                      font.family: root.bar.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                    PanelSlider {
+                      objectName: "screenOption-" + parent.modelData
+                      width: parent.width - x - screenOptionValue.width - parent.spacing
+                      bar: root.bar
+                      minimum: 0.1
+                      maximum: 1.0
+                      step: 0.05
+                      value: root.screenOption(roomColumn.modelData.id, parent.modelData)
+                      onMoved: function(value) { root.setScreenOption(roomColumn.modelData.id, parent.modelData, value) }
+                      onReleased: function(value) { root.setScreenOption(roomColumn.modelData.id, parent.modelData, value) }
+                    }
+                    Text {
+                      id: screenOptionValue
+                      objectName: "screenOptionValue-" + parent.modelData
+                      width: Style.space(58)
+                      anchors.verticalCenter: parent.verticalCenter
+                      horizontalAlignment: Text.AlignRight
+                      text: Math.round(root.screenOption(roomColumn.modelData.id, parent.modelData) * 100) + "%"
                       textFormat: Text.PlainText
                       color: root.bar.foreground
                       font.family: root.bar.fontFamily

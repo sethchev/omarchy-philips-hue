@@ -74,6 +74,18 @@ def main(argv: list[str]) -> int:
             config.setdefault("musicOptions", {})[room] = options
         _update_config(apply)
         return 0
+    if operation == "write-screen-options" and len(argv) == 4:
+        room, options = argv[2], json.loads(argv[3])
+        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", room) or not isinstance(options, dict):
+            raise HueError("Invalid Screen Sync options")
+        for key, value in options.items():
+            if key != "brightness" or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
+                raise HueError("Invalid Screen Sync option")
+
+        def apply(config):
+            config.setdefault("screenOptions", {})[room] = options
+        _update_config(apply)
+        return 0
     if operation == "write-party-order" and len(argv) == 4:
         room, ids = argv[2], json.loads(argv[3])
         if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", room) or not isinstance(ids, list) or len(ids) > 256 or any(
