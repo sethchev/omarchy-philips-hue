@@ -166,7 +166,17 @@ ShellRoot {
         if (!loader.item) { Qt.exit(15); return }
         var mapLoader = findObject(panel, "screenMap-room")
         if (!mapLoader || !mapLoader.item || mapLoader.item.lights.length !== 2) { Qt.exit(28); return }
-        if (!findObject(panel, "screenMarker-1") || !findObject(panel, "screenMarker-2")) { Qt.exit(29); return }
+        var deskMarker = findObject(panel, "screenMarker-1")
+        var shelfMarker = findObject(panel, "screenMarker-2")
+        if (!deskMarker || !shelfMarker) { Qt.exit(29); return }
+        var deskCenterX = (deskMarker.x + deskMarker.width / 2) / deskMarker.parent.width
+        var deskCenterY = (deskMarker.y + deskMarker.height / 2) / deskMarker.parent.height
+        if (Math.abs(deskCenterX - 0.1) > 0.001 || Math.abs(deskCenterY - 0.9) > 0.001
+            || shelfMarker.position.x !== 0.22 || shelfMarker.position.y !== 0.4) {
+          console.error("Unexpected screen marker positions", deskCenterX, deskCenterY,
+                        shelfMarker.position.x, shelfMarker.position.y)
+          Qt.exit(30); return
+        }
         panel.close()
       } else if (phase === 3) {
         if (loader.item) { Qt.exit(16); return }

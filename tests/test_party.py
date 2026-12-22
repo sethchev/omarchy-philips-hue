@@ -142,6 +142,17 @@ class PartyTests(unittest.TestCase):
                 self.engine.start_screen('room')
             self.assertTrue(self.engine.sessions)
 
+    def test_party_mode_only_writes_to_its_own_room_during_screen_sync(self):
+        self.state['lights']['4'] = dict(self.state['lights']['1'], api_id='4')
+        self.state['groups']['other'] = {'type': 'Room', 'lights': ['4']}
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start_screen('room')
+            self.engine.start('other')
+            self.client.reset_mock()
+            self.engine.frame()
+            factory.return_value.frame.assert_called_once()
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4'])
+
     def test_party_mode_on_the_same_room_stops_screen_sync(self):
         with mock.patch('hue_screen.ScreenSession') as factory:
             self.engine.start_screen('room')

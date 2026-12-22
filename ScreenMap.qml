@@ -65,7 +65,7 @@ Column {
         objectName: "screenMarker-" + modelData.id
         required property var modelData
         required property int index
-        readonly property var position: root.controller.screenPosition(root.room, modelData)
+        readonly property var position: root.controller.screenPosition(root.room, modelData.id)
         readonly property bool active: modelData.on && modelData.reachable !== false
         width: Style.space(26)
         height: width

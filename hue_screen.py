@@ -10,7 +10,7 @@ import hue_client as hue
 from hue_entertainment import entertainment_credentials
 from hue_music import ColorSmoother, choose_area, starting_colors
 from hue_stream import Dtls, encode_frame
-from hue_transport import DeadlineExceeded, operation_deadline
+from hue_transport import DeadlineExceeded, OutputLimitExceeded, operation_deadline, read_command_output
 
 CAPTURE_SCALE = 0.05
 CAPTURE_TIMEOUT = 2.0
@@ -160,17 +160,16 @@ class ScreenCapture:
 
     def read(self):
         try:
-            result = subprocess.run(self.command, capture_output=True,
-                                    timeout=CAPTURE_TIMEOUT, check=False)
+            return read_command_output(self.command, timeout=CAPTURE_TIMEOUT,
+                                       stdout_limit=MAX_CAPTURE_BYTES)
         except subprocess.TimeoutExpired:
             raise hue.HueError("Screen capture timed out") from None
+        except OutputLimitExceeded:
+            raise hue.HueError("Screen capture exceeded the size limit") from None
+        except subprocess.CalledProcessError:
+            raise hue.HueError("Screen capture failed") from None
         except OSError:
             raise hue.HueError("Could not start screen capture with grim") from None
-        if result.returncode != 0:
-            raise hue.HueError("Screen capture failed")
-        if len(result.stdout) > MAX_CAPTURE_BYTES:
-            raise hue.HueError("Screen capture exceeded the size limit")
-        return result.stdout
 
 
 class ScreenSession:

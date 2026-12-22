@@ -323,7 +323,7 @@ class Party:
         failures = []
         claimed = set()
         for room_id, session in list(self.sessions.items()):
-            if session.get("music"):
+            if session.get("music") or session.get("screen"):
                 continue
             group = state["groups"].get(room_id)
             if not group:

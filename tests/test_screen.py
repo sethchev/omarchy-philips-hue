@@ -115,29 +115,40 @@ class ImageTests(unittest.TestCase):
 
 
 class CaptureTests(unittest.TestCase):
+    def capture_command(self, command):
+        with mock.patch.object(screen.shutil, 'which', return_value='/usr/bin/grim'):
+            return screen.ScreenCapture(command)
+
     def test_missing_grim_is_reported_before_starting_a_stream(self):
         with mock.patch.object(screen.shutil, 'which', return_value=None):
             with self.assertRaisesRegex(hue.HueError, 'requires grim'):
                 screen.ScreenCapture()
 
     def test_capture_reads_ppm_and_maps_process_failures(self):
-        with mock.patch.object(screen.shutil, 'which', return_value='/usr/bin/grim'):
-            capture = screen.ScreenCapture()
-        result = mock.Mock(returncode=0, stdout=b'P6\n1 1\n255\n\0\0\0')
-        with mock.patch.object(screen.subprocess, 'run', return_value=result) as run:
-            self.assertEqual(capture.read(), result.stdout)
-        self.assertIn('-t', run.call_args.args[0])
-        self.assertIn('ppm', run.call_args.args[0])
-        self.assertIn('-', run.call_args.args[0])
-        for error, message in ((screen.subprocess.TimeoutExpired('grim', 1), 'timed out'),
-                               (OSError('missing'), 'Could not start'),
-                               (mock.Mock(returncode=1, stdout=b''), 'capture failed')):
-            kwargs = {'side_effect': error} if isinstance(error, BaseException) else {'return_value': error}
-            with self.subTest(message=message), mock.patch.object(screen.subprocess, 'run', **kwargs):
-                with self.assertRaisesRegex(hue.HueError, message):
-                    capture.read()
-        with mock.patch.object(screen.subprocess, 'run',
-                               return_value=mock.Mock(returncode=0, stdout=b'x' * (screen.MAX_CAPTURE_BYTES + 1))):
+        default_capture = self.capture_command(None)
+        self.assertEqual(default_capture.command,
+                         ['/usr/bin/grim', '-s', str(screen.CAPTURE_SCALE), '-t', 'ppm', '-'])
+        image = ppm(1, 1, [0, 0, 0])
+        capture = self.capture_command([sys.executable, '-c',
+                                       f'import sys; sys.stdout.buffer.write({image!r})'])
+        self.assertEqual(capture.read(), image)
+        with tempfile.TemporaryDirectory() as directory:
+            for command, message in (
+                ([str(Path(directory) / 'missing')], 'Could not start'),
+                ([sys.executable, '-c', 'raise SystemExit(1)'], 'capture failed'),
+                ([sys.executable, '-c', 'import time; time.sleep(10)'], 'timed out'),
+            ):
+                capture = self.capture_command(command)
+                with self.subTest(message=message), mock.patch.object(screen, 'CAPTURE_TIMEOUT', 0.5):
+                    with self.assertRaisesRegex(hue.HueError, message):
+                        capture.read()
+
+    def test_capture_rejects_excess_output_while_process_is_running(self):
+        capture = self.capture_command([
+            sys.executable, '-c',
+            'import sys, time; sys.stdout.write("x" * 65); sys.stdout.flush(); time.sleep(10)',
+        ])
+        with mock.patch.object(screen, 'MAX_CAPTURE_BYTES', 64):
             with self.assertRaisesRegex(hue.HueError, 'size limit'):
                 capture.read()
 
