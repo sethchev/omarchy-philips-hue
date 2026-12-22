@@ -13,9 +13,8 @@ Omarchy / Quickshell bar widget for controlling Philips Hue lights over the brid
 - Party Mode: theme colors flow between a room's bulbs every 1.5 seconds
 - Music Sync (BETA, in testing): bulbs pulse on the detected beat of whatever is playing, streamed
   over the Hue Entertainment API (requires a bridge that supports it — see below)
-- Screen Sync (BETA, in testing): mirrors the colors of the screen onto a room's lights placed in a
-  draggable map around the screen, streamed over the Hue Entertainment API (same bridge requirements
-  as Music Sync — see below)
+- [Screen Sync (BETA)](#screen-sync-beta) mirrors desktop colors onto a room's lights over the Hue
+  Entertainment API. Use the draggable map to choose which part of the screen each light follows.
 - Compact per-room scene browser for saved bridge scenes and four built-in presets; six tiles per page, with search for longer lists
 - Every room and light row is tinted with the bulb's current color
   (hue/sat, color temperature, or XY as reported by the bridge)
@@ -147,28 +146,26 @@ playing, streaming colors and brightness directly to the bridge over the
 
 ### What you need (hub support)
 
-Music Sync depends on bridge hardware. Unlike Party Mode, it requires a Hue
-Bridge that supports the Entertainment API:
+Music Sync and Screen Sync both require a bridge that supports the Hue
+Entertainment API:
 
 - A **second-generation (square) Hue Bridge or newer** (for example the Hue
   Bridge Pro), with up-to-date firmware. First-generation **round** bridges do
-  not support Entertainment Areas or CLIP v2 and cannot accept entertainment
-  streaming — on those, the Music Sync toggle does not appear and only Party
-  Mode is available.
+  not support Entertainment Areas or CLIP v2. Party Mode works on those bridges.
 - An **Entertainment Area** created in the Hue app that contains exactly the
   color lights of the room you want to sync (Hue app → Settings → Entertainment
   areas). The plugin uses existing areas and never changes their configuration.
 - **Entertainment pairing** — a separate application key and streaming key
-  requested once from the bridge (see [Preparing Hue Entertainment](#preparing-hue-entertainment)).
-  The panel shows a **Pair Hue Entertainment** button for rooms that are not yet paired.
-  The same pairing enables Music Sync and Screen Sync.
-- On the computer: `aubio` (`omarchy pkg add aubio`), `pw-cat` and `pactl`
-  (PipeWire), and system OpenSSL with DTLS 1.2 PSK support. No Python audio or
-  crypto packages are needed.
+  requested once per bridge (see [Preparing Hue Entertainment](#preparing-hue-entertainment)).
+- System OpenSSL with DTLS 1.2 PSK support.
 
-Only one music stream can run on the bridge at a time, and an area already in
-use by another app is left alone. The toggle only appears for rooms whose
-Entertainment Area requirements are met and whose pairing succeeded.
+Music Sync also needs `aubio` (`omarchy pkg add aubio`), `pw-cat` and `pactl`
+(PipeWire). No Python audio or crypto packages are needed.
+
+After Entertainment pairing, expanded rooms with color lights show the sync
+toggles. The plugin checks for a matching Entertainment Area when you start
+syncing. Only one Entertainment stream can run on the bridge at a time, and
+the plugin leaves areas in use by another app alone.
 
 ### How it works
 
@@ -238,22 +235,27 @@ room's status message.
 
 ### Preparing Hue Entertainment
 
-Music Sync and Screen Sync need a separate Entertainment application key and
-DTLS streaming client key. Existing regular-control pairings can add them with:
+Music Sync and Screen Sync share one Entertainment pairing per bridge. First
+complete [regular bridge pairing](#pairing-with-the-bridge), then open the Hue
+panel from the bar and click the arrow next to a room with color lights.
+Choose **Pair Hue Entertainment** and press the physical link button on the
+bridge when the terminal prompts you. After pairing succeeds, the button is
+replaced by the sync controls. If the panel still shows **Pair music sync**
+after a plugin update, run `omarchy restart shell` and reopen the panel.
+
+You can also start the same pairing helper from a terminal:
 
 ```sh
 python3 -B ~/.config/omarchy/plugins/omarchy-philips-hue/hue_entertainment.py pair
 ```
 
-Press the physical bridge link button when prompted. The helper first checks
-Entertainment API support — on a first-generation round bridge, or a bridge
-without Entertainment support, pairing stops here with an error and existing
-credentials are left unchanged. On a supported bridge it requests both keys,
-verifies the new application key, and saves them under `entertainment` in the
-existing private `hue.json`. The regular control key is preserved. Keys are
-never printed or logged. A failed or expired pairing leaves existing
-credentials unchanged. This pairing step does not start a stream or change the
-Entertainment Area configuration.
+The helper checks Entertainment API support before requesting any keys.
+On a supported bridge it requests the Entertainment application key
+and DTLS streaming client key, verifies the application key, and saves both
+under `entertainment` in the existing private `hue.json`. The plugin uses the
+regular control key for everyday light commands and the Entertainment keys for
+streaming. Keys are never printed or logged. A failed or expired pairing
+leaves the existing credentials unchanged.
 
 ## Screen Sync (BETA)
 
@@ -262,13 +264,21 @@ Entertainment Area configuration.
 > that looks wrong rather than relying on it for anything important. Party Mode
 > is stable and unaffected.
 
-**Screen Sync** mirrors the colors currently on the screen onto a room's color
-lights. It uses the same bridge hardware, Entertainment Area, pairing, and
-**Pair Hue Entertainment** button as Music Sync (see the requirements above and
-[Preparing Hue Entertainment](#preparing-hue-entertainment)). On the computer it
-additionally needs `grim` (the Wayland screenshot tool already used by Omarchy,
-for example `omarchy pkg add grim`), plus Python's standard library. No Python
-image package is required; the small PPM screenshots are decoded directly.
+**Screen Sync** mirrors your Wayland desktop colors onto a room's color lights.
+It uses the same [Hue Entertainment requirements](#what-you-need-hub-support)
+as Music Sync, plus `grim` (install it with `omarchy pkg add grim` if needed).
+Python's standard library decodes the small PPM images.
+
+### Set up Screen Sync
+
+1. In the Hue app, go to **Settings → Entertainment areas** and create an area
+   containing exactly the color lights in the room you want to sync.
+2. In the Hue panel, expand that room and complete [Hue Entertainment
+   pairing](#preparing-hue-entertainment) if needed.
+3. Open **Arrange lights around screen** to place the bulbs on the map, or
+   keep the default layout based on their saved party light order.
+4. Turn on **Screen Sync (BETA)** in the same room. Use the **Brightness**
+   slider that appears while syncing to adjust the effect.
 
 ### How it works
 
