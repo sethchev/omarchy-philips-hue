@@ -291,8 +291,10 @@ room under `screenOptions` (`positions`) in `hue-theme.json`. Until a room has
 been customised, its lights default to an even left-to-right layout in the
 saved **party light order** (**Arrange party light order**).
 
-A channel with several lights averages their sampled regions; switched-off or
-unreachable bulbs stay dark. A **Brightness** slider (10–100%, default 70%)
+A Hue Entertainment channel sends one color to all its lights. If any light in
+a channel is switched off or unreachable when Screen Sync starts, Screen Sync
+sends black to the entire channel. Otherwise it averages the lights' sampled
+regions. A **Brightness** slider (10–100%, default 70%)
 scales the streamed colors and is saved alongside the positions. Entry fades
 from the previous lighting over 400 ms, and color changes are smoothed so
 flashes do not jump abruptly. Brightness and map changes apply while dragging

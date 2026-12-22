@@ -193,7 +193,16 @@ class ScreenSession:
         resources = self.client._v2_data()
         state = self.client._normalize_v2(resources)
         self.area, self.channels, self.lights = choose_area(resources, state, room_id)
-        self.original_colors = starting_colors(self.channels, self.lights)
+        active_lights = {key for key, light in self.lights.items()
+                         if light["state"].get("on") and light["state"].get("reachable", True)}
+        # A stream frame sends one color for the entire channel, including
+        # during the entry fade. Keep it dark if a member starts off or unreachable.
+        self.dark_channels = {channel for channel, members in self.channels
+                              if not active_lights.issuperset(members)}
+        self.original_colors = [
+            (channel, 0.0, 0.0, 0.0) if channel in self.dark_channels else (channel, red, green, blue)
+            for channel, red, green, blue in starting_colors(self.channels, self.lights)
+        ]
         self.smoother = ColorSmoother(self.original_colors, rate_limit=COLOR_SLEW)
         self.started = None
         self.group = dict(state["groups"][room_id], id=room_id)
@@ -249,18 +258,13 @@ class ScreenSession:
         by_light = dict(zip(self.zone_ids, sampled))
         targets = []
         for channel_id, light_ids in self.channels:
-            colors = []
-            for light_id in light_ids:
-                light = self.lights.get(light_id)
-                if not light:
-                    continue
-                state = light.get("state", {})
-                if not state.get("on", True) or not state.get("reachable", True):
-                    continue
-                colors.append(by_light[light_id])
-            red = sum(color[0] for color in colors) / len(colors) if colors else 0.0
-            green = sum(color[1] for color in colors) / len(colors) if colors else 0.0
-            blue = sum(color[2] for color in colors) / len(colors) if colors else 0.0
+            if channel_id in self.dark_channels:
+                targets.append((channel_id, 0.0, 0.0, 0.0))
+                continue
+            colors = [by_light[light_id] for light_id in light_ids]
+            red = sum(color[0] for color in colors) / len(colors)
+            green = sum(color[1] for color in colors) / len(colors)
+            blue = sum(color[2] for color in colors) / len(colors)
             targets.append((channel_id, red * self.brightness,
                             green * self.brightness, blue * self.brightness))
         return targets

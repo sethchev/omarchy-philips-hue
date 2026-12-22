@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -238,11 +239,32 @@ class ScreenLifecycleTests(unittest.TestCase):
         self.client._request.assert_called_once_with('PUT', session.path, {'action': 'stop'})
 
     def test_off_and_unreachable_bulbs_stay_dark_in_their_zones(self):
-        session = screen.ScreenSession('4')
-        self.assertAlmostEqual(session.screen_colors(self.capture.read())[0][1], 0.5)
-        session.lights['1']['state']['on'] = False
-        self.assertEqual(session.screen_colors(self.capture.read())[0][1:], (0.0, 0.0, 0.0))
-        session.close()
+        state = self.client._normalize_v2.return_value['lights']['1']['state']
+        for property_name in ('on', 'reachable'):
+            with self.subTest(property_name=property_name), mock.patch.dict(state, {property_name: False}):
+                with closing(screen.ScreenSession('4')) as session:
+                    targets = session.screen_colors(self.capture.read())
+                    self.assertEqual(targets, [(0, 0.0, 0.0, 0.0), (1, 0.0, 0.0, 0.5)])
+
+    def test_shared_channel_stays_dark_from_first_frame_when_any_light_is_unavailable(self):
+        resources = self.client._v2_data.return_value
+        area = next(item for item in resources if item.get('type') == 'entertainment_configuration')
+        first, second = area['channels']
+        first['members'].extend(second['members'])
+        area['channels'] = [first]
+        state = self.client._normalize_v2.return_value['lights']['2']['state']
+
+        with closing(screen.ScreenSession('4')) as session:
+            self.assertEqual(session.screen_colors(self.capture.read()), [(0, 0.25, 0.0, 0.25)])
+
+        for property_name in ('on', 'reachable'):
+            with self.subTest(property_name=property_name), mock.patch.dict(state, {property_name: False}):
+                with closing(screen.ScreenSession('4')) as session:
+                    for elapsed in (0.01, 1.0):
+                        with mock.patch.object(screen.time, 'monotonic', return_value=session.started + elapsed):
+                            session.frame()
+                        packet = self.transport.send.call_args.args[0]
+                        self.assertEqual(struct.unpack('!BHHH', packet[52:]), (0, 0, 0, 0))
 
     def test_saved_light_order_remaps_zones_at_start_and_reload(self):
         self.settings = {'partyOrder': {'4': ['2', '1']},

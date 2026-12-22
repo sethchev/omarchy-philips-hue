@@ -189,7 +189,10 @@ class Party:
                 hue.theme_sync(room_id=room_id)
             else:
                 state = self.client.get_state()
+                streamed = self.streamed_light_ids()
                 for key, original in session["original"].items():
+                    if key in streamed:
+                        continue
                     light = state["lights"].get(key, {})
                     if not light.get("state", {}).get("on") or not light.get("state", {}).get("reachable", True):
                         continue
@@ -275,6 +278,11 @@ class Party:
     def has_screen(self):
         return any(session.get("screen") for session in self.sessions.values())
 
+    def streamed_light_ids(self):
+        return {light_id for session in self.sessions.values()
+                if session.get("music") or session.get("screen")
+                for light_id in session["members"]}
+
     def interval(self):
         if self.has_music():
             return 0.04
@@ -321,7 +329,9 @@ class Party:
         palette = list(dict.fromkeys([anchor] + hue.build_scene_palette(anchor)))
         state = self.client.get_state()
         failures = []
-        claimed = set()
+        # A room or zone can gain a streamed light after Party Mode starts.
+        streamed = self.streamed_light_ids()
+        claimed = streamed.copy()
         for room_id, session in list(self.sessions.items()):
             if session.get("music") or session.get("screen"):
                 continue
@@ -329,7 +339,7 @@ class Party:
             if not group:
                 self.sessions.pop(room_id)
                 continue
-            session["members"] = set(group.get("lights", []))
+            session["members"] = set(group.get("lights", [])) - streamed
             # Keep positions stable when a bulb is off/unreachable.
             ids = [key for key in ordered_ids(dict(group, id=room_id), settings)
                    if state["lights"].get(key, {}).get("has_color") and key not in claimed]

@@ -153,6 +153,38 @@ class PartyTests(unittest.TestCase):
             factory.return_value.frame.assert_called_once()
             self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4'])
 
+    def test_party_zone_membership_changes_respect_screen_sync_ownership(self):
+        self.state['lights']['4'] = dict(self.state['lights']['1'], api_id='4')
+        self.state['groups']['zone']['lights'] = ['4']
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start('zone')
+            self.engine.start_screen('room')
+            self.engine.frame()
+            self.client.put_light.reset_mock()
+
+            self.state['groups']['zone']['lights'].append('1')
+            self.now += party.INTERVAL
+            self.engine.frame()
+            self.assertEqual(factory.return_value.frame.call_count, 2)
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4'])
+
+            self.engine.stop('room', restore=False)
+            self.client.put_light.reset_mock()
+            self.engine.frame()
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4', '1'])
+
+    def test_stopping_party_does_not_restore_a_light_now_owned_by_screen_sync(self):
+        self.state['lights']['4'] = dict(self.state['lights']['1'], api_id='4')
+        self.state['groups']['zone']['lights'] = ['4', '1']
+        self.engine.start('zone')
+        self.state['groups']['zone']['lights'].remove('1')
+        self.engine.frame()
+        with mock.patch('hue_screen.ScreenSession'):
+            self.engine.start_screen('room')
+            self.client.put_light.reset_mock()
+            self.engine.stop('zone')
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4'])
+
     def test_party_mode_on_the_same_room_stops_screen_sync(self):
         with mock.patch('hue_screen.ScreenSession') as factory:
             self.engine.start_screen('room')
