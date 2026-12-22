@@ -19,6 +19,7 @@ from hue_client import (
     read_theme_config,
     secure_log,
     theme_sync,
+    validate_screen_options,
     write_json_secure,
 )
 
@@ -72,6 +73,16 @@ def main(argv: list[str]) -> int:
 
         def apply(config):
             config.setdefault("musicOptions", {})[room] = options
+        _update_config(apply)
+        return 0
+    if operation == "write-screen-options" and len(argv) == 4:
+        room, options = argv[2], json.loads(argv[3])
+        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", room) or not isinstance(options, dict):
+            raise HueError("Invalid Screen Sync options")
+        validate_screen_options(options)
+
+        def apply(config):
+            config.setdefault("screenOptions", {})[room] = options
         _update_config(apply)
         return 0
     if operation == "write-party-order" and len(argv) == 4:

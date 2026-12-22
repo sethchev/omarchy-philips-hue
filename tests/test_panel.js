@@ -17,7 +17,7 @@ function harness() {
     Qt: { resolvedUrl: p => ({toString: () => 'file://' + p}), callLater: fn => later.push(fn) },
     stateProc: { running: false }, actionProc: { running: false },
     pollTimer: timers(), resyncTimer: timers(), sceneStatusTimer: timers(),
-    musicOptionsTimer: timers(),
+    musicOptionsTimer: timers(), screenOptionsTimer: timers(),
     partyStatusFile: { reload() {} },
     configFile: { reload() {} }, themeConfigFile: { count: 0, reload() { this.count++; } },
     root: {
@@ -28,6 +28,8 @@ function harness() {
       lastFetchFailed: false, consecutiveFetchFailures: 0,
       lastSuccessfulFetch: 'previous', sceneStatus: '', sceneStatusRoomId: '',
       actionError: '', opened: true, fetchDiagnostic: null, savedMusicOptions: {},
+      savedScreenOptions: {}, pendingScreenOptions: {}, flushedScreenOptions: {},
+      screenRooms: {}, screenOptions: {},
       sceneQueries: {}, scenePages: {}, scenePageSize: 6, prebuiltScenes: ['Relax', 'Read', 'Natural Light', 'Tv Mode']
     }
   };
@@ -638,6 +640,78 @@ test('dragging music sliders batches the latest values and bounds pending writes
   assert.equal(h.root.musicOption('room', 'sensitivity'), 1.24);
   completeAction(h);
   assert.equal(h.actionProc.command[7], '{"intensity":1,"sensitivity":1.24}');
+});
+
+test('screen sync uses the shared queue and persists bounded brightness options', () => {
+  const h = harness();
+  h.root.screenRooms = {};
+  h.root.screenOptions = {};
+  h.root.toggleScreen('room');
+  assert.equal(h.actionProc.command[5], 'party');
+  assert.deepEqual(Array.from(h.actionProc.command.slice(6, 8)), ['screen-start', 'room']);
+  assert.equal(h.root.screenOption('room', 'brightness'), 0.7);
+  h.root.setScreenOption('room', 'brightness', 0.42);
+  h.root.setScreenOption('other', 'brightness', 9);
+  assert.equal(h.root.screenOption('room', 'brightness'), 0.42);
+  assert.equal(h.root.screenOption('other', 'brightness'), 1);
+  assert.equal(h.screenOptionsTimer.count, 1);
+  h.root.flushScreenOptions();
+  completeAction(h);
+  assert.equal(h.actionProc.command[5], 'write-screen-options');
+  assert.equal(h.actionProc.command[7], '{"brightness":0.42}');
+  completeAction(h);
+  assert.equal(h.actionProc.command[6], 'other');
+  assert.equal(h.actionProc.command[7], '{"brightness":1}');
+  completeAction(h);
+  assert.equal(h.HueApi.actionReplaceKey(h.HueApi.apiCmd(['write-screen-options', 'room', '{}'])),
+    'screen-options:room');
+  h.root.screenRooms = {room: true};
+  h.root.toggleScreen('room');
+  assert.equal(h.actionProc.command[6], 'screen-stop');
+  completeAction(h);
+  // A reload retains queued brightness edits and released in-flight writes.
+  h.root.savedScreenOptions = {};
+  h.root.flushedScreenOptions = {};
+  h.root.pendingScreenOptions = {};
+  h.root.setScreenOption('room', 'brightness', 0.3);
+  h.root.applyThemeSettings({screenOptions: {room: {brightness: 0.9}}});
+  assert.equal(h.root.screenOption('room', 'brightness'), 0.3);
+});
+
+test('screen light map positions default by party order and persist with brightness', () => {
+  const h = harness();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  h.root.partyOrder = {room: ['2', '1']};
+  h.root.screenOptions = {};
+  const room = {id: 'room', lights: [
+    {id: '1', name: 'One', hasColor: true, on: true, reachable: true},
+    {id: '2', name: 'Two', hasColor: true, on: true, reachable: true}
+  ]};
+  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.22, y: 0.4});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.4});
+  h.root.setScreenPosition('room', '1', 1.2, -0.3);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0});
+  h.root.setScreenOption('room', 'brightness', 0.42);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0});
+  h.root.setScreenPosition('room', '2', NaN, 0.5);
+  h.root.setScreenPosition('room', '2', 0.5, 0.9999);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['2']), {x: 0.5, y: 1});
+  assert.equal(h.screenOptionsTimer.count, 1);
+  h.root.flushScreenOptions();
+  assert.equal(h.actionProc.command[5], 'write-screen-options');
+  assert.equal(h.actionProc.command[6], 'room');
+  assert.deepEqual(JSON.parse(h.actionProc.command[7]), {
+    positions: {1: {x: 1, y: 0}, 2: {x: 0.5, y: 1}}, brightness: 0.42
+  });
+  completeAction(h);
+  h.root.applyThemeSettings({screenOptions: {room: {
+    brightness: 0.4, positions: {1: {x: 0.3, y: 0.6}}
+  }}});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.3, y: 0.6});
+  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.78, y: 0.4});
+  h.root.applyThemeSettings({screenOptions: {room: {positions: {1: {x: 7, y: 'bad'}}}},
+    partyOrder: {room: ['2', '1']}});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.4});
 });
 
 test('concert brightness controls default to 10/75 and cannot cross each other', () => {

@@ -90,6 +90,7 @@ ShellRoot {
       panel.assembleRooms()
       panel.expandedRooms = ({room:true})
       panel.musicRooms = ({room:true})
+      panel.screenRooms = ({room:true})
       panel.musicBeats = ({room:4})
       panel.musicTracking = ({room:{locked:true, bpm:120, confidence:1.2}})
     }
@@ -123,6 +124,15 @@ ShellRoot {
       pace.moved(1.5)
       timing.moved(-0.12)
       if (panel.musicOption("room", "idle") !== 0.15 || panel.musicOption("room", "sensitivity") !== 0.25) { Qt.exit(6); return }
+      var screenToggle = findObject(panel, "screenSync-room")
+      var screenBrightness = findObject(panel, "screenOption-brightness")
+      if (!screenToggle || !screenToggle.visible || !screenBrightness) { Qt.exit(25); return }
+      screenBrightness.moved(0.35)
+      if (panel.screenOption("room", "brightness") !== 0.35) { Qt.exit(26); return }
+      var arrangeScreen = findButton(panel, "Arrange lights around screen")
+      if (!arrangeScreen || !arrangeScreen.focusable) { Qt.exit(27); return }
+      arrangeScreen.clicked()
+      panel.setScreenPosition("room", "1", 0.1, 0.9)
     }
   }
   Timer {
@@ -154,6 +164,19 @@ ShellRoot {
         panel.open()
       } else if (phase === 2) {
         if (!loader.item) { Qt.exit(15); return }
+        var mapLoader = findObject(panel, "screenMap-room")
+        if (!mapLoader || !mapLoader.item || mapLoader.item.lights.length !== 2) { Qt.exit(28); return }
+        var deskMarker = findObject(panel, "screenMarker-1")
+        var shelfMarker = findObject(panel, "screenMarker-2")
+        if (!deskMarker || !shelfMarker) { Qt.exit(29); return }
+        var deskCenterX = (deskMarker.x + deskMarker.width / 2) / deskMarker.parent.width
+        var deskCenterY = (deskMarker.y + deskMarker.height / 2) / deskMarker.parent.height
+        if (Math.abs(deskCenterX - 0.1) > 0.001 || Math.abs(deskCenterY - 0.9) > 0.001
+            || shelfMarker.position.x !== 0.22 || shelfMarker.position.y !== 0.4) {
+          console.error("Unexpected screen marker positions", deskCenterX, deskCenterY,
+                        shelfMarker.position.x, shelfMarker.position.y)
+          Qt.exit(30); return
+        }
         panel.close()
       } else if (phase === 3) {
         if (loader.item) { Qt.exit(16); return }
@@ -206,7 +229,10 @@ if sys.argv[1:4] == ["party", "start", "room"]:
             current.mkdir(parents=True)
             settings = current.parent / "settings"
             settings.mkdir()
-            (settings / "hue.json").write_text(json.dumps({"bridgeIp": "127.0.0.1", "username": "fixture"}))
+            (settings / "hue.json").write_text(json.dumps({
+                "bridgeIp": "127.0.0.1", "username": "fixture",
+                "entertainment": {"username": "entertainment-key-0123456789012345",
+                                  "clientKey": "0123456789abcdef" * 2}}))
             (current / 'theme.name').write_text('<b>Blue</b>')
             env = {**os.environ, 'HOME': directory, 'XDG_CONFIG_HOME': str(fixture / 'config'),
                    'XDG_STATE_HOME': str(fixture / 'state'), 'XDG_RUNTIME_DIR': str(fixture / 'runtime'),
@@ -220,6 +246,8 @@ if sys.argv[1:4] == ["party", "start", "room"]:
             calls = [json.loads(line) for line in (plugin / 'calls.jsonl').read_text().splitlines()]
             options = [json.loads(call[2]) for call in calls if call[0] == 'write-music-options']
             self.assertEqual(options, [{'idle': 0.15, 'peak': 0.8, 'sensitivity': 0.25, 'pace': 1.5, 'timing': -0.12}])
+            screen_options = [json.loads(call[2]) for call in calls if call[0] == 'write-screen-options']
+            self.assertEqual(screen_options, [{'brightness': 0.35, 'positions': {'1': {'x': 0.1, 'y': 0.9}}}])
             for failure in ('TypeError', 'ReferenceError', 'Unable to assign', 'Binding loop',
                             'Failed to load configuration', 'Cannot assign to non-existent property'):
                 self.assertNotIn(failure, output)

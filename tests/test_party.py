@@ -117,6 +117,114 @@ class PartyTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in self.client.put_light.call_args_list],
                          [{'bri': 127}] * 3)
 
+    def test_screen_sync_uses_its_cadence_and_is_mutually_exclusive_with_music(self):
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start_screen('room')
+            self.assertEqual(self.engine.interval(), 0.1)
+            status = hue.read_json(party.STATUS)
+            self.assertEqual(status['screenRooms'], {'room': True})
+            self.assertEqual(status['rooms'], {})
+            self.client.reset_mock()
+            self.engine.frame()
+            factory.return_value.frame.assert_called_once()
+            self.client.put_light.assert_not_called()
+            self.client.get_state.assert_not_called()
+            with self.assertRaisesRegex(hue.HueError, 'stop Screen Sync'):
+                self.engine.start_music('room')
+            self.engine.stop_screen('room')
+            factory.return_value.close.assert_called_once()
+            self.assertEqual(self.engine.interval(), 1.5)
+            self.assertFalse(self.engine.sessions)
+            self.assertEqual(hue.read_json(party.STATUS)['screenRooms'], {})
+        with mock.patch('hue_music.MusicSession'):
+            self.engine.start_music('room')
+            with self.assertRaisesRegex(hue.HueError, 'stop Music Sync'):
+                self.engine.start_screen('room')
+            self.assertTrue(self.engine.sessions)
+
+    def test_party_mode_only_writes_to_its_own_room_during_screen_sync(self):
+        self.state['lights']['4'] = dict(self.state['lights']['1'], api_id='4')
+        self.state['groups']['other'] = {'type': 'Room', 'lights': ['4']}
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start_screen('room')
+            self.engine.start('other')
+            self.client.reset_mock()
+            self.engine.frame()
+            factory.return_value.frame.assert_called_once()
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4'])
+
+    def test_party_zone_membership_changes_respect_screen_sync_ownership(self):
+        self.state['lights']['4'] = dict(self.state['lights']['1'], api_id='4')
+        self.state['groups']['zone']['lights'] = ['4']
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start('zone')
+            self.engine.start_screen('room')
+            self.engine.frame()
+            self.client.put_light.reset_mock()
+
+            self.state['groups']['zone']['lights'].append('1')
+            self.now += party.INTERVAL
+            self.engine.frame()
+            self.assertEqual(factory.return_value.frame.call_count, 2)
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4'])
+
+            self.engine.stop('room', restore=False)
+            self.client.put_light.reset_mock()
+            self.engine.frame()
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4', '1'])
+
+    def test_stopping_party_does_not_restore_a_light_now_owned_by_screen_sync(self):
+        self.state['lights']['4'] = dict(self.state['lights']['1'], api_id='4')
+        self.state['groups']['zone']['lights'] = ['4', '1']
+        self.engine.start('zone')
+        self.state['groups']['zone']['lights'].remove('1')
+        self.engine.frame()
+        with mock.patch('hue_screen.ScreenSession'):
+            self.engine.start_screen('room')
+            self.client.put_light.reset_mock()
+            self.engine.stop('zone')
+            self.assertEqual([call.args[0] for call in self.client.put_light.call_args_list], ['4'])
+
+    def test_party_mode_on_the_same_room_stops_screen_sync(self):
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start_screen('room')
+            self.engine.start('room')
+            factory.return_value.close.assert_called_once()
+            status = hue.read_json(party.STATUS)
+            self.assertEqual(status['screenRooms'], {})
+            self.assertEqual(status['rooms'], {'room': True})
+            self.client.reset_mock()
+            self.engine.frame()
+            self.assertGreater(self.client.put_light.call_count, 0)
+
+    def test_screen_failure_releases_session_even_if_bridge_cleanup_fails(self):
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start_screen('room')
+            factory.return_value.frame.side_effect = hue.HueError('stream failed')
+            factory.return_value.close.side_effect = hue.HueError('bridge offline')
+            with self.assertRaises(hue.HueError):
+                self.engine.frame()
+            self.assertFalse(self.engine.sessions)
+            self.assertEqual(hue.read_json(party.STATUS)['rooms'], {})
+            self.assertEqual(hue.read_json(party.STATUS)['screenRooms'], {})
+
+    def test_leaving_screen_sync_restores_brightness_and_manual_control_stops_it(self):
+        for light in self.state['lights'].values():
+            light['has_bri'] = True
+            light['state']['bri'] = 127
+        with mock.patch('hue_screen.ScreenSession') as factory:
+            self.engine.start_screen('room')
+            for light in self.state['lights'].values():
+                light['state']['bri'] = 190
+            self.engine.stop('room', restore=False)
+            self.assertEqual([call.args[1] for call in self.client.put_light.call_args_list],
+                             [{'bri': 127}] * 3)
+            self.client.put_light.reset_mock()
+            self.engine.start_screen('room')
+            self.engine.stop_music_target('1')
+            self.assertFalse(self.engine.sessions)
+            self.assertEqual(factory.return_value.close.call_count, 2)
+
     def test_manual_light_control_stops_only_the_music_room(self):
         with mock.patch('hue_music.MusicSession') as factory:
             self.engine.start_music('room')
