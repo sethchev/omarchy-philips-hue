@@ -915,6 +915,31 @@ def secure_log(message: str):
             pass
 
 
+def validate_screen_options(options):
+    if not isinstance(options, dict):
+        raise HueError("Invalid Screen Sync options")
+    for key, value in options.items():
+        if key == "brightness":
+            if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+                    not math.isfinite(value) or not 0.1 <= value <= 1.0):
+                raise HueError("Invalid Screen Sync option")
+        elif key == "positions":
+            if not isinstance(value, dict) or len(value) > 64:
+                raise HueError("Invalid Screen Sync positions")
+            for light_id, position in value.items():
+                if (not isinstance(light_id, str) or not _SAFE_ID.fullmatch(light_id) or
+                        not isinstance(position, dict) or set(position) != {"x", "y"}):
+                    raise HueError("Invalid Screen Sync position")
+                for axis in ("x", "y"):
+                    coordinate = position[axis]
+                    if (isinstance(coordinate, bool) or
+                            not isinstance(coordinate, (int, float)) or
+                            not math.isfinite(coordinate) or not 0.0 <= coordinate <= 1.0):
+                        raise HueError("Invalid Screen Sync position")
+        else:
+            raise HueError("Invalid Screen Sync option")
+
+
 def read_theme_config() -> dict:
     missing = object()
     cfg = read_json(CONFIG_FILE, missing)
@@ -963,9 +988,7 @@ def read_theme_config() -> dict:
     for room, options in screen_options.items():
         if not _SAFE_ID.fullmatch(str(room)) or not isinstance(options, dict):
             raise HueError("Invalid screenOptions settings")
-        for key, value in options.items():
-            if key != "brightness" or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
-                raise HueError("Invalid Screen Sync option")
+        validate_screen_options(options)
     order = cfg.get("partyOrder", {})
     if not isinstance(order, dict) or any(
         not _SAFE_ID.fullmatch(str(room)) or not isinstance(ids, list) or len(ids) > 256

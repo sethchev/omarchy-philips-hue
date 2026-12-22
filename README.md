@@ -13,8 +13,9 @@ Omarchy / Quickshell bar widget for controlling Philips Hue lights over the brid
 - Party Mode: theme colors flow between a room's bulbs every 1.5 seconds
 - Music Sync (BETA, in testing): bulbs pulse on the detected beat of whatever is playing, streamed
   over the Hue Entertainment API (requires a bridge that supports it — see below)
-- Screen Sync (BETA, in testing): mirrors the average colors of the screen onto a room's lights,
-  streamed over the Hue Entertainment API (same bridge requirements as Music Sync — see below)
+- Screen Sync (BETA, in testing): mirrors the colors of the screen onto a room's lights placed in a
+  draggable map around the screen, streamed over the Hue Entertainment API (same bridge requirements
+  as Music Sync — see below)
 - Compact per-room scene browser for saved bridge scenes and four built-in presets; six tiles per page, with search for longer lists
 - Every room and light row is tinted with the bulb's current color
   (hue/sat, color temperature, or XY as reported by the bridge)
@@ -272,22 +273,30 @@ image package is required; the small PPM screenshots are decoded directly.
 ### How it works
 
 While Screen Sync is on, the local worker captures the whole desktop as a
-small downscaled PPM image with `grim`, splits it into equal left-to-right
-vertical strips — one per color light in the room — and averages the red, green,
-and blue pixels in each strip. The colors are streamed to the bridge over the
+small downscaled PPM image with `grim` and samples the screen region around
+each light's saved position. The colors are streamed to the bridge over the
 Hue Entertainment API at roughly 6–7 frames per second: each capture launches
 `grim` once, so this is intended for ambient/gaming bias lighting rather than
 frame-accurate TV synchronization. The whole desktop (all outputs) is sampled.
 
-Lights take their strip position from the saved **party light order**
-(**Arrange party light order** in the panel), so put the bulbs in their
-physical left-to-right order for the screen layout you want. A channel with
-several lights averages their strips; switched-off or unreachable bulbs stay
-dark. A **Brightness** slider (10–100%, default 70%) scales the streamed colors
-and persists per room in `screenOptions`. Entry fades from the previous
-lighting over 400 ms, and color changes are smoothed so flashes do not jump
-abruptly. Slider changes apply while dragging and writes are batched every
-150 ms.
+Open **Arrange lights around screen** in the room to place each light relative
+to the screen seen from the front: drag the numbered bulbs (or focus one and
+use the arrow keys) to the left, right, above, below, or farther back around
+the screen. Each light samples a region about a quarter of the screen around
+that point, so a lamp just left of the monitor follows the left edge and one
+far to the right follows the right edge. Lights placed farther away from the
+screen — for example ceiling lamps behind the viewer — blend toward the
+whole-screen average so the room stays harmonious. Positions are saved per
+room under `screenOptions` (`positions`) in `hue-theme.json`. Until a room has
+been customised, its lights default to an even left-to-right layout in the
+saved **party light order** (**Arrange party light order**).
+
+A channel with several lights averages their sampled regions; switched-off or
+unreachable bulbs stay dark. A **Brightness** slider (10–100%, default 70%)
+scales the streamed colors and is saved alongside the positions. Entry fades
+from the previous lighting over 400 ms, and color changes are smoothed so
+flashes do not jump abruptly. Brightness and map changes apply while dragging
+and writes are batched every 150 ms.
 
 Screen Sync, Music Sync, and Party Mode are mutually exclusive on the same
 lights, and only one Entertainment stream (music or screen) can run at a time.
@@ -302,7 +311,7 @@ release the resources and appear in the room's status message.
 ### Privacy and screen handling
 
 Screenshots are held in memory as downscaled PPM data, never written to files,
-and never uploaded. Only the averaged RGB values for each light's strip are
+and never uploaded. Only the averaged RGB values for each light's region are
 sent to the local Hue bridge over the local network. Screen capture exists
 only while Screen Sync is on and stops when it is turned off or the worker
 exits.

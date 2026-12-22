@@ -19,6 +19,15 @@ COLOR_SLEW = 4.0
 DEFAULT_BRIGHTNESS = 0.7
 MAX_CAPTURE_BYTES = 2 * 1024 * 1024
 MAX_IMAGE_SIDE = 4096
+MAX_POSITIONED_LIGHTS = 64
+# Normalized map rectangle occupied by the screen, shared with ScreenMap.qml.
+SCREEN_X0 = 0.22
+SCREEN_X1 = 0.78
+SCREEN_Y0 = 0.18
+SCREEN_Y1 = 0.62
+ZONE_HALF = 0.12
+AMBIENT_BLEND = 0.5
+AMBIENT_MAX = 0.6
 
 
 def _tokens(data, count):
@@ -66,45 +75,78 @@ def parse_ppm(data):
     return width, height, pixels
 
 
-def vertical_zones(width, height, pixels, count):
-    """Average the image into left-to-right vertical strips normalized to 0-1."""
-    if not isinstance(count, int) or not 1 <= count <= 20:
-        raise hue.HueError("Screen Sync requires between 1 and 20 color lights")
+def default_positions(light_ids):
+    """Place unconfigured lights left-to-right across the screen center."""
+    ids = list(light_ids)
+    count = len(ids)
+    middle = (SCREEN_Y0 + SCREEN_Y1) / 2
+    if count == 1:
+        return {ids[0]: (0.5, middle)}
+    return {light_id: (SCREEN_X0 + index / (count - 1) * (SCREEN_X1 - SCREEN_X0), middle)
+            for index, light_id in enumerate(ids)}
+
+
+def _saved_position(value):
+    if not isinstance(value, dict) or set(value) != {"x", "y"}:
+        return None
+    x, y = value["x"], value["y"]
+    if any(isinstance(item, bool) or not isinstance(item, (int, float)) or
+           not math.isfinite(item) or not 0.0 <= item <= 1.0 for item in (x, y)):
+        return None
+    return float(x), float(y)
+
+
+def _box_average(pixels, width, height, start_x, end_x, start_y, end_y):
+    red = green = blue = 0
+    for y in range(start_y, end_y):
+        row = y * width * 3
+        for offset in range(row + start_x * 3, row + end_x * 3, 3):
+            red += pixels[offset]
+            green += pixels[offset + 1]
+            blue += pixels[offset + 2]
+    total = (end_x - start_x) * (end_y - start_y) * 255
+    return red / total, green / total, blue / total
+
+
+def _zone_average(pixels, width, height, x, y):
+    x = max(0.0, min(1.0, x))
+    y = max(0.0, min(1.0, y))
+    start_x = max(0, min(width - 1, math.floor((x - ZONE_HALF) * width)))
+    end_x = max(start_x + 1, min(width, math.ceil((x + ZONE_HALF) * width)))
+    start_y = max(0, min(height - 1, math.floor((y - ZONE_HALF) * height)))
+    end_y = max(start_y + 1, min(height, math.ceil((y + ZONE_HALF) * height)))
+    return _box_average(pixels, width, height, start_x, end_x, start_y, end_y)
+
+
+def spatial_colors(width, height, pixels, positions):
+    """Sample each light's screen-relative map position, blending distant lights."""
+    if not isinstance(positions, (list, tuple)) or not 1 <= len(positions) <= MAX_POSITIONED_LIGHTS:
+        raise hue.HueError("Screen Sync requires between 1 and 64 positioned color lights")
+    whole = _box_average(pixels, width, height, 0, width, 0, height)
     colors = []
-    for zone in range(count):
-        start = zone * width // count
-        end = (zone + 1) * width // count
-        if start == end:
-            colors.append((0.0, 0.0, 0.0))
-            continue
-        red = green = blue = 0
-        for y in range(height):
-            row = y * width * 3
-            for offset in range(row + start * 3, row + end * 3, 3):
-                red += pixels[offset]
-                green += pixels[offset + 1]
-                blue += pixels[offset + 2]
-        total = height * (end - start) * 255
-        colors.append((red / total, green / total, blue / total))
+    for position in positions:
+        if isinstance(position, dict):
+            position = _saved_position(position)
+        if not isinstance(position, (list, tuple)) or len(position) != 2:
+            raise hue.HueError("Invalid Screen Sync light position")
+        x, y = position
+        if any(isinstance(item, bool) or not isinstance(item, (int, float)) or
+               not math.isfinite(item) or not 0.0 <= item <= 1.0 for item in (x, y)):
+            raise hue.HueError("Invalid Screen Sync light position")
+        screen_x = (x - SCREEN_X0) / (SCREEN_X1 - SCREEN_X0)
+        screen_y = (y - SCREEN_Y0) / (SCREEN_Y1 - SCREEN_Y0)
+        local = _zone_average(pixels, width, height, screen_x, screen_y)
+        outside = math.hypot(max(0.0, -screen_x, screen_x - 1.0),
+                             max(0.0, -screen_y, screen_y - 1.0))
+        blend = min(AMBIENT_MAX, outside * AMBIENT_BLEND)
+        colors.append(tuple(local[channel] * (1 - blend) + whole[channel] * blend
+                            for channel in range(3)))
     return colors
 
 
-def zone_colors(data, count):
+def sample_colors(data, positions):
     width, height, pixels = parse_ppm(data)
-    return vertical_zones(width, height, pixels, count)
-
-
-def map_channels(channels, ordered_ids):
-    """Map each Entertainment channel to the screen zone of the lights it drives."""
-    positions = {light_id: index for index, light_id in enumerate(ordered_ids)}
-    mapping = []
-    for channel_id, light_ids in channels:
-        zones = list(dict.fromkeys(positions[light_id] for light_id in light_ids
-                                   if light_id in positions))
-        if not zones:
-            raise hue.HueError("Invalid Entertainment channel layout", "response")
-        mapping.append((channel_id, zones))
-    return mapping
+    return spatial_colors(width, height, pixels, positions)
 
 
 class ScreenCapture:
@@ -147,7 +189,7 @@ class ScreenSession:
         self.settings = {}
         self.brightness = DEFAULT_BRIGHTNESS
         self.zone_ids = []
-        self.channel_zones = []
+        self.positions = {}
         self.last_settings = 0.0
         resources = self.client._v2_data()
         state = self.client._normalize_v2(resources)
@@ -187,7 +229,14 @@ class ScreenSession:
         self.settings_stamp = self.config_stamp()
         self.zone_ids = [key for key in ordered_ids(self.group, self.settings) if key in self.lights]
         self.zone_ids += [key for key in self.lights if key not in self.zone_ids]
-        self.channel_zones = map_channels(self.channels, self.zone_ids)
+        positions = options.get("positions", {}) if isinstance(options, dict) else {}
+        if not isinstance(positions, dict):
+            positions = {}
+        self.positions = default_positions(self.zone_ids)
+        for light_id in self.zone_ids:
+            position = _saved_position(positions.get(light_id))
+            if position:
+                self.positions[light_id] = position
 
     @staticmethod
     def config_stamp():
@@ -197,21 +246,24 @@ class ScreenSession:
             return None
 
     def screen_colors(self, data):
-        zones = zone_colors(data, len(self.zone_ids))
+        sampled = sample_colors(data, [self.positions[key] for key in self.zone_ids])
+        by_light = dict(zip(self.zone_ids, sampled))
         targets = []
-        for channel_id, indexes in self.channel_zones:
-            red = green = blue = 0.0
-            for index in indexes:
-                light = self.lights[self.zone_ids[index]]
+        for channel_id, light_ids in self.channels:
+            colors = []
+            for light_id in light_ids:
+                light = self.lights.get(light_id)
+                if not light:
+                    continue
                 state = light.get("state", {})
                 if not state.get("on", True) or not state.get("reachable", True):
                     continue
-                red += zones[index][0]
-                green += zones[index][1]
-                blue += zones[index][2]
-            count = len(indexes) or 1
-            targets.append((channel_id, red / count * self.brightness,
-                            green / count * self.brightness, blue / count * self.brightness))
+                colors.append(by_light[light_id])
+            red = sum(color[0] for color in colors) / len(colors) if colors else 0.0
+            green = sum(color[1] for color in colors) / len(colors) if colors else 0.0
+            blue = sum(color[2] for color in colors) / len(colors) if colors else 0.0
+            targets.append((channel_id, red * self.brightness,
+                            green * self.brightness, blue * self.brightness))
         return targets
 
     def frame(self):

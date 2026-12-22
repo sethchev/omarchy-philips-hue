@@ -678,6 +678,42 @@ test('screen sync uses the shared queue and persists bounded brightness options'
   assert.equal(h.root.screenOption('room', 'brightness'), 0.3);
 });
 
+test('screen light map positions default by party order and persist with brightness', () => {
+  const h = harness();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  h.root.partyOrder = {room: ['2', '1']};
+  h.root.screenOptions = {};
+  const room = {id: 'room', lights: [
+    {id: '1', name: 'One', hasColor: true, on: true, reachable: true},
+    {id: '2', name: 'Two', hasColor: true, on: true, reachable: true}
+  ]};
+  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.22, y: 0.4});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.4});
+  h.root.setScreenPosition('room', '1', 1.2, -0.3);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0});
+  h.root.setScreenOption('room', 'brightness', 0.42);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0});
+  h.root.setScreenPosition('room', '2', NaN, 0.5);
+  h.root.setScreenPosition('room', '2', 0.5, 0.9999);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['2']), {x: 0.5, y: 1});
+  assert.equal(h.screenOptionsTimer.count, 1);
+  h.root.flushScreenOptions();
+  assert.equal(h.actionProc.command[5], 'write-screen-options');
+  assert.equal(h.actionProc.command[6], 'room');
+  assert.deepEqual(JSON.parse(h.actionProc.command[7]), {
+    positions: {1: {x: 1, y: 0}, 2: {x: 0.5, y: 1}}, brightness: 0.42
+  });
+  completeAction(h);
+  h.root.applyThemeSettings({screenOptions: {room: {
+    brightness: 0.4, positions: {1: {x: 0.3, y: 0.6}}
+  }}});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.3, y: 0.6});
+  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.78, y: 0.4});
+  h.root.applyThemeSettings({screenOptions: {room: {positions: {1: {x: 7, y: 'bad'}}}},
+    partyOrder: {room: ['2', '1']}});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.4});
+});
+
 test('concert brightness controls default to 10/75 and cannot cross each other', () => {
   const h = harness();
   h.root.musicOptions = {};

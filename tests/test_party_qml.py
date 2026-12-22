@@ -129,6 +129,10 @@ ShellRoot {
       if (!screenToggle || !screenToggle.visible || !screenBrightness) { Qt.exit(25); return }
       screenBrightness.moved(0.35)
       if (panel.screenOption("room", "brightness") !== 0.35) { Qt.exit(26); return }
+      var arrangeScreen = findButton(panel, "Arrange lights around screen")
+      if (!arrangeScreen || !arrangeScreen.focusable) { Qt.exit(27); return }
+      arrangeScreen.clicked()
+      panel.setScreenPosition("room", "1", 0.1, 0.9)
     }
   }
   Timer {
@@ -160,6 +164,9 @@ ShellRoot {
         panel.open()
       } else if (phase === 2) {
         if (!loader.item) { Qt.exit(15); return }
+        var mapLoader = findObject(panel, "screenMap-room")
+        if (!mapLoader || !mapLoader.item || mapLoader.item.lights.length !== 2) { Qt.exit(28); return }
+        if (!findObject(panel, "screenMarker-1") || !findObject(panel, "screenMarker-2")) { Qt.exit(29); return }
         panel.close()
       } else if (phase === 3) {
         if (loader.item) { Qt.exit(16); return }
@@ -230,7 +237,7 @@ if sys.argv[1:4] == ["party", "start", "room"]:
             options = [json.loads(call[2]) for call in calls if call[0] == 'write-music-options']
             self.assertEqual(options, [{'idle': 0.15, 'peak': 0.8, 'sensitivity': 0.25, 'pace': 1.5, 'timing': -0.12}])
             screen_options = [json.loads(call[2]) for call in calls if call[0] == 'write-screen-options']
-            self.assertEqual(screen_options, [{'brightness': 0.35}])
+            self.assertEqual(screen_options, [{'brightness': 0.35, 'positions': {'1': {'x': 0.1, 'y': 0.9}}}])
             for failure in ('TypeError', 'ReferenceError', 'Unable to assign', 'Binding loop',
                             'Failed to load configuration', 'Cannot assign to non-existent property'):
                 self.assertNotIn(failure, output)

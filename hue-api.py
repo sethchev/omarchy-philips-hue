@@ -19,6 +19,7 @@ from hue_client import (
     read_theme_config,
     secure_log,
     theme_sync,
+    validate_screen_options,
     write_json_secure,
 )
 
@@ -78,9 +79,7 @@ def main(argv: list[str]) -> int:
         room, options = argv[2], json.loads(argv[3])
         if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", room) or not isinstance(options, dict):
             raise HueError("Invalid Screen Sync options")
-        for key, value in options.items():
-            if key != "brightness" or isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
-                raise HueError("Invalid Screen Sync option")
+        validate_screen_options(options)
 
         def apply(config):
             config.setdefault("screenOptions", {})[room] = options

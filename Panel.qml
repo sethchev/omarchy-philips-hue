@@ -352,16 +352,50 @@ Panel {
     return options[key] === undefined ? 0.7 : options[key]
   }
 
-  function setScreenOption(roomId, key, value) {
-    if (key !== "brightness") return
-    var options = JSON.parse(JSON.stringify(root.screenOptions || {}))
-    if (!options[roomId]) options[roomId] = {}
-    options[roomId][key] = Math.round(Math.max(0.1, Math.min(1, value)) * 100) / 100
+  function queueScreenOptions(roomId, options) {
     root.screenOptions = options
     var pending = root.lightClone(root.pendingScreenOptions || {}, {})
     pending[roomId] = options[roomId]
     root.pendingScreenOptions = pending
     if (!screenOptionsTimer.running) screenOptionsTimer.start()
+  }
+
+  function setScreenOption(roomId, key, value) {
+    if (key !== "brightness") return
+    var options = JSON.parse(JSON.stringify(root.screenOptions || {}))
+    if (!options[roomId]) options[roomId] = {}
+    options[roomId][key] = Math.round(Math.max(0.1, Math.min(1, value)) * 100) / 100
+    root.queueScreenOptions(roomId, options)
+  }
+
+  function screenPosition(room, lightId) {
+    var options = (root.screenOptions || {})[room.id] || {}
+    var positions = options.positions || {}
+    var saved = positions[lightId]
+    if (saved && typeof saved.x === "number" && typeof saved.y === "number"
+        && isFinite(saved.x) && isFinite(saved.y)) {
+      return { x: Math.max(0, Math.min(1, saved.x)), y: Math.max(0, Math.min(1, saved.y)) }
+    }
+    var lights = root.partyLights(room)
+    var index = 0
+    for (var i = 0; i < lights.length; i++) {
+      if (lights[i].id === lightId) { index = i; break }
+    }
+    if (lights.length <= 1) return { x: 0.5, y: 0.4 }
+    return { x: 0.22 + index / (lights.length - 1) * 0.56, y: 0.4 }
+  }
+
+  function setScreenPosition(roomId, lightId, x, y) {
+    if (typeof x !== "number" || !isFinite(x) || typeof y !== "number" || !isFinite(y)) return
+    x = Math.round(Math.max(0, Math.min(1, x)) * 1000) / 1000
+    y = Math.round(Math.max(0, Math.min(1, y)) * 1000) / 1000
+    var options = JSON.parse(JSON.stringify(root.screenOptions || {}))
+    if (!options[roomId]) options[roomId] = {}
+    if (!options[roomId].positions) options[roomId].positions = {}
+    var previous = options[roomId].positions[lightId]
+    if (previous && previous.x === x && previous.y === y) return
+    options[roomId].positions[lightId] = { x: x, y: y }
+    root.queueScreenOptions(roomId, options)
   }
 
   function flushScreenOptions() {
@@ -1565,6 +1599,31 @@ Panel {
                       color: root.bar.foreground
                       font.family: root.bar.fontFamily
                       font.pixelSize: Style.font.caption
+                    }
+                  }
+                }
+
+                Column {
+                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0 && root.config !== null && root.config.entertainmentPaired === true
+                  width: parent.width
+                  spacing: Style.space(2)
+                  property bool screenMapOpen: false
+                  Button {
+                    objectName: "screenMapToggle-" + roomColumn.modelData.id
+                    width: parent.width
+                    text: parent.screenMapOpen ? "Hide light map" : "Arrange lights around screen"
+                    focusable: true
+                    onClicked: parent.screenMapOpen = !parent.screenMapOpen
+                  }
+                  Loader {
+                    objectName: "screenMap-" + roomColumn.modelData.id
+                    active: root.opened && roomColumn.lightsOpen && parent.screenMapOpen
+                    visible: active
+                    width: parent.width
+                    sourceComponent: ScreenMap {
+                      room: roomColumn.modelData
+                      controller: root
+                      bar: root.bar
                     }
                   }
                 }

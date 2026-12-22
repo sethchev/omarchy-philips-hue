@@ -1,5 +1,6 @@
 """Screen capture decoding, zone mapping, and Entertainment stream lifecycle."""
 import json
+import math
 import struct
 import sys
 import tempfile
@@ -55,32 +56,62 @@ def ppm(width, height, pixels, header=b'P6'):
 
 
 class ImageTests(unittest.TestCase):
-    def test_vertical_zones_split_left_to_right_and_average_each_strip(self):
-        image = ppm(4, 2, [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255] * 2)
-        self.assertEqual(screen.zone_colors(image, 2), [(1.0, 0.0, 0.0), (0.0, 0.0, 1.0)])
-        self.assertEqual(screen.zone_colors(image, 4),
-                         [(1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 1.0)])
+    def test_spatial_positions_sample_left_center_and_right_zones(self):
+        row = [255, 0, 0] * 10 + [0, 0, 255] * 10
+        image = ppm(20, 10, row * 10)
+        left = {'x': screen.SCREEN_X0, 'y': 0.4}
+        right = {'x': screen.SCREEN_X1, 'y': 0.4}
+        center = {'x': 0.5, 'y': 0.4}
+        self.assertEqual(screen.sample_colors(image, [left]), [(1.0, 0.0, 0.0)])
+        self.assertEqual(screen.sample_colors(image, [right]), [(0.0, 0.0, 1.0)])
+        self.assertEqual(screen.sample_colors(image, [center]), [(0.5, 0.0, 0.5)])
+
+    def test_positions_pick_top_and_bottom_screen_regions(self):
+        top = [255, 0, 0] * 20
+        bottom = [0, 255, 0] * 20
+        image = ppm(20, 10, (top * 5 + bottom * 5))
+        upper = {'x': 0.5, 'y': screen.SCREEN_Y0}
+        lower = {'x': 0.5, 'y': screen.SCREEN_Y1}
+        self.assertEqual(screen.sample_colors(image, [upper]), [(1.0, 0.0, 0.0)])
+        self.assertEqual(screen.sample_colors(image, [lower]), [(0.0, 1.0, 0.0)])
+
+    def test_far_lights_blend_toward_the_whole_screen_average(self):
+        row = [255, 0, 0] * 10 + [0, 0, 255] * 10
+        image = ppm(20, 10, row * 10)
+        position = {'x': 1.0, 'y': 0.95}
+        screen_x = (position['x'] - screen.SCREEN_X0) / (screen.SCREEN_X1 - screen.SCREEN_X0)
+        screen_y = (position['y'] - screen.SCREEN_Y0) / (screen.SCREEN_Y1 - screen.SCREEN_Y0)
+        outside = math.hypot(max(0.0, -screen_x, screen_x - 1.0),
+                             max(0.0, -screen_y, screen_y - 1.0))
+        blend = min(screen.AMBIENT_MAX, outside * screen.AMBIENT_BLEND)
+        red, green, blue = screen.sample_colors(image, [position])[0]
+        self.assertAlmostEqual(red, 0.5 * blend)
+        self.assertAlmostEqual(green, 0.0)
+        self.assertAlmostEqual(blue, (1.0 - blend) + 0.5 * blend)
+        self.assertGreater(blue, red)
+
+    def test_default_positions_spread_lights_left_to_right_at_screen_center(self):
+        self.assertEqual(screen.default_positions(['1']), {'1': (0.5, 0.4)})
+        self.assertEqual(screen.default_positions(['1', '2', '3']),
+                         {'1': (screen.SCREEN_X0, 0.4), '2': (0.5, 0.4), '3': (screen.SCREEN_X1, 0.4)})
 
     def test_header_comments_whitespace_and_extra_whitespace_are_accepted(self):
         image = b'P6\n# grim fixture\n2 1\n# maxval\n255\r\n' + bytes([255, 0, 0, 0, 255, 0])
-        self.assertEqual(screen.zone_colors(image, 1), [(0.5, 0.5, 0.0)])
+        self.assertEqual(screen.sample_colors(image, [{'x': 0.5, 'y': 0.4}]), [(0.5, 0.5, 0.0)])
 
-    def test_invalid_images_are_rejected(self):
+    def test_invalid_images_and_positions_are_rejected(self):
         for bad in (b'P3\n2 1\n255\n0 0 0', b'P6\n2 1\n65535\n' + b'\0' * 12,
                     b'P6\n2 1\n255\n\0\0', b'P6\n0 1\n255\n',
                     b'P6\n2000 2000\n255\n', b'', b'P6\n2 1\n255\n' + b'\0' * (screen.MAX_CAPTURE_BYTES + 1)):
             with self.subTest(bad=bad[:12]), self.assertRaises(hue.HueError):
                 screen.parse_ppm(bad)
-        with self.assertRaises(hue.HueError):
-            screen.zone_colors(ppm(1, 1, [0, 0, 0]), 21)
-
-    def test_channel_mapping_follows_saved_light_order_left_to_right(self):
-        channels = [(0, ['1']), (1, ['2'])]
-        self.assertEqual(screen.map_channels(channels, ['1', '2']), [(0, [0]), (1, [1])])
-        self.assertEqual(screen.map_channels(channels, ['2', '1']), [(0, [1]), (1, [0])])
-        self.assertEqual(screen.map_channels([(5, ['1', '2'])], ['2', '1']), [(5, [1, 0])])
-        with self.assertRaises(hue.HueError):
-            screen.map_channels([(0, ['missing'])], ['1'])
+        image = ppm(1, 1, [0, 0, 0])
+        for positions in ([], [{'x': 0.5, 'y': 0.4}] * (screen.MAX_POSITIONED_LIGHTS + 1),
+                          [{'x': -0.1, 'y': 0.5}], [{'x': 0.5, 'y': 1.1}],
+                          [{'x': True, 'y': 0.5}], [{'x': float('nan'), 'y': 0.5}],
+                          [{'x': 0.5, 'y': 0.4, 'z': 0.0}], [(0.5,)]):
+            with self.subTest(positions=positions), self.assertRaises(hue.HueError):
+                screen.sample_colors(image, positions)
 
 
 class CaptureTests(unittest.TestCase):
@@ -121,11 +152,21 @@ class ScreenOptionsTests(unittest.TestCase):
                  mock.patch.object(cli, 'CONFIG_FILE', path), \
                  mock.patch.object(party, 'DIRECTORY', Path(directory)):
                 hue.write_json_secure(path, {'scene': True, 'screenOptions': {}})
-                cli.main(['hue-api.py', 'write-screen-options', 'room', json.dumps({'brightness': 0.45})])
-                expected = {'scene': True, 'screenOptions': {'room': {'brightness': 0.45}}}
+                options = {'brightness': 0.45, 'positions': {'1': {'x': 0.25, 'y': 0.8}}}
+                cli.main(['hue-api.py', 'write-screen-options', 'room', json.dumps(options)])
+                expected = {'scene': True, 'screenOptions': {'room': options}}
                 self.assertEqual(hue.read_theme_config(), expected)
+                too_many = {str(index): {'x': 0.5, 'y': 0.5} for index in range(65)}
                 for invalid in ({'brightness': 0.05}, {'brightness': 1.1}, {'brightness': True},
-                                {'brightness': float('nan')}, {'brightness': 0.5, 'other': 1}, {'unknown': 1}):
+                                {'brightness': float('nan')}, {'brightness': 0.5, 'other': 1}, {'unknown': 1},
+                                {'positions': []}, {'positions': {'bad/id': {'x': 0.5, 'y': 0.5}}},
+                                {'positions': {'1': {'x': 1.1, 'y': 0.5}}},
+                                {'positions': {'1': {'x': 0.5, 'y': -0.1}}},
+                                {'positions': {'1': {'x': True, 'y': 0.5}}},
+                                {'positions': {'1': {'x': float('nan'), 'y': 0.5}}},
+                                {'positions': {'1': {'x': 0.5}}},
+                                {'positions': {'1': {'x': 0.5, 'y': 0.5, 'z': 0.5}}},
+                                {'positions': too_many}):
                     with self.subTest(invalid=invalid), self.assertRaises(hue.HueError):
                         cli.main(['hue-api.py', 'write-screen-options', 'room', json.dumps(invalid)])
                     self.assertEqual(hue.read_theme_config(), expected)
@@ -201,6 +242,33 @@ class ScreenLifecycleTests(unittest.TestCase):
         self.assertAlmostEqual(targets[0][3], 0.5)
         self.assertAlmostEqual(targets[1][1], 0.5)
         session.close()
+
+    def test_saved_positions_override_party_order_and_reload_live(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            path.write_text('{}')
+            with mock.patch.object(hue, 'CONFIG_FILE', path):
+                self.settings = {'screenOptions': {'4': {
+                    'brightness': 0.5,
+                    'positions': {'1': {'x': 0.78, 'y': 0.4},
+                                  '2': {'x': 0.22, 'y': 0.4}}}}}
+                session = screen.ScreenSession('4')
+                targets = session.screen_colors(self.capture.read())
+                self.assertAlmostEqual(targets[0][3], 0.5)  # Channel 0 now uses the right zone (blue).
+                self.assertAlmostEqual(targets[0][1], 0.0)
+                self.assertAlmostEqual(targets[1][1], 0.5)
+                session.last_settings = screen.time.monotonic()
+                session.started = session.last_settings - 1
+                self.settings = {'screenOptions': {'4': {
+                    'brightness': 0.5,
+                    'positions': {'1': {'x': 0.22, 'y': 0.4},
+                                  '2': {'x': 0.78, 'y': 0.4}}}}}
+                path.write_text('{"changed":true}')
+                session.frame()
+                targets = session.screen_colors(self.capture.read())
+                self.assertAlmostEqual(targets[0][1], 0.5)
+                self.assertAlmostEqual(targets[0][3], 0.0)
+                session.close()
 
     def test_handshake_failure_stops_area_and_invalid_brightness_falls_back(self):
         self.settings = {'screenOptions': {'4': {'brightness': 9}}}
