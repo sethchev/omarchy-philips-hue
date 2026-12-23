@@ -8,7 +8,9 @@ import time
 
 import hue_client as hue
 from hue_entertainment import entertainment_credentials
-from hue_music import ColorSmoother, choose_area, starting_colors
+from hue_music import (
+    ColorSmoother, choose_area, index_entertainment_areas, match_entertainment_area, starting_colors,
+)
 from hue_stream import Dtls, encode_frame
 from hue_transport import DeadlineExceeded, OutputLimitExceeded, operation_deadline, read_command_output
 
@@ -151,15 +153,15 @@ def bridge_light_positions(area, channels):
 @hue._normalized_response
 def bridge_room_layouts(resources, state):
     """Preview the same Entertainment Area and defaults used when the stream starts."""
-    if not any(isinstance(item, dict) and item.get("type") == "entertainment_configuration"
-               for item in resources):
+    areas = index_entertainment_areas(resources)
+    if not areas:
         return {}
     layouts = {}
     for room_id, group in state["groups"].items():
         if group.get("type") not in ("Room", "Zone"):
             continue
         try:
-            area, channels, _ = choose_area(resources, state, room_id, allow_active=True)
+            area, channels, _ = match_entertainment_area(areas, state, room_id, allow_active=True)
         except hue.HueError:
             continue
         positions = bridge_light_positions(area, channels)

@@ -224,6 +224,43 @@ class ScreenOptionsTests(unittest.TestCase):
                     hue.read_theme_config()
 
 
+class BridgeLayoutTests(unittest.TestCase):
+    class TrackedList(list):
+        reads = 0
+
+        def __iter__(self):
+            self.reads += 1
+            return super().__iter__()
+
+    def setUp(self):
+        self.resources = resources()
+        self.area = self.resources[-1]
+        self.first, self.second = self.area['channels']
+        self.first['position'] = {'x': 0.5, 'y': 1.0, 'z': 0.0}
+        self.state = hue.HueClient(fixtures.HueClientTests().creds())._normalize_v2(self.resources)
+
+    def test_preview_checks_array_limits_before_reading_entries(self):
+        channels = self.TrackedList([self.first] * 21)
+        members = self.TrackedList(self.first['members'] * (hue._MAX_GROUP_MEMBERS + 1))
+        cases = [('channels', channels, channels),
+                 ('members', [dict(self.first, members=members), self.second], members)]
+        for name, oversized, tracked in cases:
+            with self.subTest(oversized=name):
+                candidate = dict(self.area, id='other-area', channels=oversized)
+                layouts = screen.bridge_room_layouts(
+                    [*self.resources[:-1], candidate, self.area], self.state)
+                self.assertEqual(layouts, {'4': {'1': {'x': 0.75, 'y': 0.0, 'z': 0.5}}})
+                self.assertEqual(tracked.reads, 0)
+
+    def test_room_and_zone_previews_read_shared_area_members_only_once(self):
+        self.first['members'] = members = self.TrackedList(self.first['members'])
+        self.state['groups']['5'] = dict(self.state['groups']['4'], type='Zone')
+        layouts = screen.bridge_room_layouts(self.resources, self.state)
+        expected = {'1': {'x': 0.75, 'y': 0.0, 'z': 0.5}}
+        self.assertEqual(layouts, {'4': expected, '5': expected})
+        self.assertEqual(members.reads, 1)
+
+
 class ScreenLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.client = mock.Mock()
