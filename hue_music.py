@@ -20,37 +20,81 @@ from hue_transport import DeadlineExceeded, OutputLimitExceeded, operation_deadl
 FRAME_INTERVAL = 0.04
 COLOR_SLEW = 0.24
 SAMPLE_RATE = 12000
+MAX_ENTERTAINMENT_CHANNELS = 20
+MAX_ENTERTAINMENT_CHANNEL_MEMBERS = hue._MAX_GROUP_MEMBERS
 
 
-def choose_area(resources, state, room_id):
+def _channel_devices(channels, owners):
+    if not isinstance(channels, list) or not 1 <= len(channels) <= MAX_ENTERTAINMENT_CHANNELS:
+        return []
+    layout = []
+    for channel in channels:
+        if not isinstance(channel, dict):
+            return []
+        channel_id = channel.get('channel_id')
+        members = channel.get('members')
+        if (type(channel_id) is not int or not 0 <= channel_id <= 255 or
+                not isinstance(members, list) or not 1 <= len(members) <= MAX_ENTERTAINMENT_CHANNEL_MEMBERS):
+            return []
+        devices = set()
+        for member in members:
+            service = member.get('service') if isinstance(member, dict) else None
+            service_id = service.get('rid') if isinstance(service, dict) else None
+            device = owners.get(service_id) if isinstance(service_id, str) else None
+            if not device:
+                return []
+            devices.add(device)
+        layout.append((channel_id, devices))
+    return layout
+
+
+def index_entertainment_areas(resources):
+    """Resolve bounded channel layouts once, keyed by their exact device sets."""
+    owners = {}
+    areas = []
+    for item in resources:
+        if not isinstance(item, dict):
+            continue
+        if item.get('type') == 'entertainment_configuration':
+            areas.append(item)
+        elif item.get('type') == 'entertainment':
+            owner = item.get('owner')
+            device = owner.get('rid') if isinstance(owner, dict) else None
+            service_id = item.get('id')
+            if isinstance(service_id, str) and isinstance(device, str) and device:
+                owners[service_id] = device
+
+    by_devices = {}
+    for area in areas:
+        layout = _channel_devices(area.get('channels'), owners)
+        if layout:
+            devices = frozenset(device for _, members in layout for device in members)
+            by_devices.setdefault(devices, (area, layout))
+    return by_devices
+
+
+def match_entertainment_area(areas, state, room_id, *, allow_active=False):
     group = state['groups'].get(room_id)
     if not group:
         raise hue.HueError('Room is no longer available')
+    members = set(group.get('lights', []))
     lights = {key: light for key, light in state['lights'].items()
-              if key in group.get('lights', []) and light.get('has_color')}
-    devices = {light.get('device_id') for light in lights.values()}
-    owners = {item['id']: item.get('owner', {}).get('rid') for item in resources
-              if item.get('type') == 'entertainment'}
-    for area in resources:
-        if area.get('type') != 'entertainment_configuration':
-            continue
-        channels = area.get('channels', [])
-        members = {owners.get(member.get('service', {}).get('rid'))
-                   for channel in channels for member in channel.get('members', [])}
-        # Streaming takes control of the entire area. Never claim other rooms.
-        if members == devices and devices and None not in devices and 1 <= len(channels) <= 20:
-            if area.get('status') != 'inactive':
-                raise hue.HueError('This Entertainment Area is already being used by another app')
-            mapping = []
-            for channel in channels:
-                ids = [key for key, light in lights.items() if light.get('device_id') in
-                       {owners.get(member.get('service', {}).get('rid')) for member in channel.get('members', [])}]
-                channel_id = channel.get('channel_id')
-                if not ids or not isinstance(channel_id, int) or not 0 <= channel_id <= 255:
-                    raise hue.HueError('Invalid Entertainment channel layout', 'response')
-                mapping.append((channel_id, ids))
-            return area, mapping, lights
-    raise hue.HueError('Create an Entertainment Area containing exactly this room’s color lights in the Hue app')
+              if key in members and light.get('has_color')}
+    # Streaming takes control of the entire area. Require exactly this room's devices.
+    devices = frozenset(light.get('device_id') for light in lights.values())
+    match = areas.get(devices)
+    if match is None:
+        raise hue.HueError('Create an Entertainment Area containing exactly this room’s color lights in the Hue app')
+    area, layout = match
+    if not allow_active and area.get('status') != 'inactive':
+        raise hue.HueError('This Entertainment Area is already being used by another app')
+    mapping = [(channel_id, [key for key, light in lights.items() if light['device_id'] in channel_devices])
+               for channel_id, channel_devices in layout]
+    return area, mapping, lights
+
+
+def choose_area(resources, state, room_id):
+    return match_entertainment_area(index_entertainment_areas(resources), state, room_id)
 
 
 def default_sink():

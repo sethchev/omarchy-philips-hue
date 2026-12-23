@@ -228,7 +228,8 @@ Panel {
         name: room.name,
         on: lights.length > 0 ? lights.some(function(light) { return light.on }) : room.on,
         lightCount: lights.length,
-        lights: lights
+        lights: lights,
+        screenPositions: room.screenPositions || {}
       })
     }
     var orphans = []
@@ -368,24 +369,39 @@ Panel {
     root.queueScreenOptions(roomId, options)
   }
 
+  // Saved room position: x 0 left..1 right, y 0 at the screen..1 far,
+  // z 0 floor..1 ceiling. Legacy {x, y} map positions are converted.
+  function roomPosition(saved) {
+    var x = Math.max(0, Math.min(1, saved.x))
+    var y = Math.max(0, Math.min(1, saved.y))
+    if (typeof saved.z === "number" && isFinite(saved.z)) {
+      return { x: x, y: y, z: Math.max(0, Math.min(1, saved.z)) }
+    }
+    var depth = Math.max(0, (y - 0.62) / 0.38)
+    var height = Math.max(0, Math.min(1, 0.75 - (y - 0.18) / 0.44 * 0.5))
+    return { x: x, y: depth, z: height }
+  }
+
   function screenPosition(room, lightId) {
     var options = (root.screenOptions || {})[room.id] || {}
     var positions = options.positions || {}
     var saved = positions[lightId]
     if (saved && typeof saved.x === "number" && typeof saved.y === "number"
         && isFinite(saved.x) && isFinite(saved.y)) {
-      return { x: Math.max(0, Math.min(1, saved.x)), y: Math.max(0, Math.min(1, saved.y)) }
+      return root.roomPosition(saved)
     }
+    var bridgePositions = (root.screenBridgePositions || {})[room.id] || room.screenPositions || {}
+    if (HueApi.isScreenPosition(bridgePositions[lightId])) return bridgePositions[lightId]
     var lights = root.partyLights(room)
     var index = 0
     for (var i = 0; i < lights.length; i++) {
       if (lights[i].id === lightId) { index = i; break }
     }
-    if (lights.length <= 1) return { x: 0.5, y: 0.4 }
-    return { x: 0.22 + index / (lights.length - 1) * 0.56, y: 0.4 }
+    if (lights.length <= 1) return { x: 0.5, y: 0, z: 0.5 }
+    return { x: 0.22 + index / (lights.length - 1) * 0.56, y: 0, z: 0.5 }
   }
 
-  function setScreenPosition(roomId, lightId, x, y) {
+  function setScreenPosition(roomId, lightId, x, y, z) {
     if (typeof x !== "number" || !isFinite(x) || typeof y !== "number" || !isFinite(y)) return
     x = Math.round(Math.max(0, Math.min(1, x)) * 1000) / 1000
     y = Math.round(Math.max(0, Math.min(1, y)) * 1000) / 1000
@@ -393,8 +409,12 @@ Panel {
     if (!options[roomId]) options[roomId] = {}
     if (!options[roomId].positions) options[roomId].positions = {}
     var previous = options[roomId].positions[lightId]
-    if (previous && previous.x === x && previous.y === y) return
-    options[roomId].positions[lightId] = { x: x, y: y }
+    if (typeof z !== "number" || !isFinite(z)) {
+      z = previous && typeof previous.z === "number" && isFinite(previous.z) ? previous.z : 0.5
+    }
+    z = Math.round(Math.max(0, Math.min(1, z)) * 1000) / 1000
+    if (previous && previous.x === x && previous.y === y && previous.z === z) return
+    options[roomId].positions[lightId] = { x: x, y: y, z: z }
     root.queueScreenOptions(roomId, options)
   }
 
@@ -825,6 +845,7 @@ Panel {
   property var pendingMusicOptions: ({})
   property var flushedMusicOptions: ({})
   property var screenRooms: ({})
+  property var screenBridgePositions: ({})
   property var screenOptions: ({})
   property var savedScreenOptions: ({})
   property var pendingScreenOptions: ({})
@@ -874,6 +895,7 @@ Panel {
         root.partyLightIds = partyProc.running ? status.lights || [] : []
         root.musicRooms = partyProc.running ? status.musicRooms || {} : {}
         root.screenRooms = partyProc.running ? status.screenRooms || {} : {}
+        root.screenBridgePositions = partyProc.running ? status.screenBridgePositions || {} : {}
         root.musicBeats = partyProc.running ? status.musicBeats || {} : {}
         root.musicTracking = partyProc.running ? status.musicTracking || {} : {}
         root.partyError = partyProc.running ? status.error || "" : ""
@@ -892,6 +914,7 @@ Panel {
       root.partyLightIds = []
       root.musicRooms = {}
       root.screenRooms = {}
+      root.screenBridgePositions = {}
       root.musicBeats = {}
       root.musicTracking = {}
       root.partyError = "Party Mode stopped; reconnecting…"
@@ -1380,7 +1403,7 @@ Panel {
 
                 Row {
                   id: roomBrightnessRow
-                  visible: roomColumn.lightsOpen && root.roomHasBrightness(roomColumn.modelData)
+                  visible: roomColumn.lightsOpen && root.roomHasBrightness(roomColumn.modelData) && !root.screenOn(roomColumn.modelData.id)
                   width: parent.width - Style.space(24)
                   anchors.horizontalCenter: parent.horizontalCenter
                   spacing: Style.space(10)
@@ -1611,7 +1634,7 @@ Panel {
                   Button {
                     objectName: "screenMapToggle-" + roomColumn.modelData.id
                     width: parent.width
-                    text: parent.screenMapOpen ? "Hide light map" : "Arrange lights around screen"
+                    text: parent.screenMapOpen ? "Hide 3D room view" : "Arrange lights in 3D room"
                     focusable: true
                     onClicked: parent.screenMapOpen = !parent.screenMapOpen
                   }

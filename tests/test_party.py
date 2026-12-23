@@ -119,10 +119,13 @@ class PartyTests(unittest.TestCase):
 
     def test_screen_sync_uses_its_cadence_and_is_mutually_exclusive_with_music(self):
         with mock.patch('hue_screen.ScreenSession') as factory:
+            bridge_layout = {'1': {'x': 0.6, 'y': 0.2, 'z': 0.5}}
+            factory.return_value.bridge_positions = bridge_layout
             self.engine.start_screen('room')
             self.assertEqual(self.engine.interval(), 0.1)
             status = hue.read_json(party.STATUS)
             self.assertEqual(status['screenRooms'], {'room': True})
+            self.assertEqual(status['screenBridgePositions'], {'room': bridge_layout})
             self.assertEqual(status['rooms'], {})
             self.client.reset_mock()
             self.engine.frame()
@@ -136,6 +139,7 @@ class PartyTests(unittest.TestCase):
             self.assertEqual(self.engine.interval(), 1.5)
             self.assertFalse(self.engine.sessions)
             self.assertEqual(hue.read_json(party.STATUS)['screenRooms'], {})
+            self.assertEqual(hue.read_json(party.STATUS)['screenBridgePositions'], {})
         with mock.patch('hue_music.MusicSession'):
             self.engine.start_music('room')
             with self.assertRaisesRegex(hue.HueError, 'stop Music Sync'):

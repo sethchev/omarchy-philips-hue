@@ -275,8 +275,9 @@ Python's standard library decodes the small PPM images.
    containing exactly the color lights in the room you want to sync.
 2. In the Hue panel, expand that room and complete [Hue Entertainment
    pairing](#preparing-hue-entertainment) if needed.
-3. Open **Arrange lights around screen** to place the bulbs on the map, or
-   keep the default layout based on their saved party light order.
+3. Open **Arrange lights in 3D room** to place the bulbs in the room view, or
+   keep the default layout from the bridge's Entertainment Area positions /
+   saved party light order.
 4. Turn on **Screen Sync (BETA)** in the same room. Use the **Brightness**
    slider that appears while syncing to adjust the effect.
 
@@ -289,17 +290,21 @@ Hue Entertainment API at roughly 6–7 frames per second: each capture launches
 `grim` once, so this is intended for ambient/gaming bias lighting rather than
 frame-accurate TV synchronization. The whole desktop (all outputs) is sampled.
 
-Open **Arrange lights around screen** in the room to place each light relative
-to the screen seen from the front: drag the numbered bulbs (or focus one and
-use the arrow keys) to the left, right, above, below, or farther back around
-the screen. Each light samples a region about a quarter of the screen around
-that point, so a lamp just left of the monitor follows the left edge and one
-far to the right follows the right edge. Lights placed farther away from the
-screen — for example ceiling lamps behind the viewer — blend toward the
-whole-screen average so the room stays harmonious. Positions are saved per
-room under `screenOptions` (`positions`) in `hue-theme.json`. Until a room has
-been customised, its lights default to an even left-to-right layout in the
-saved **party light order** (**Arrange party light order**).
+Open **Arrange lights in 3D room** in the room to place each light in a small
+3D room view: `x` is left/right, `y` is depth (0 at the screen, 1 far from
+it), and `z` is height (0 floor, 1 ceiling). Click a numbered marker or its
+name to select a light, drag it across the room, use the mouse wheel or
+up/down arrows for height, or use the three sliders for exact values.
+Left/right picks the screen column and height picks the screen row, so a lamp
+just left of the monitor follows the left edge and one far to the right
+follows the right edge. Depth blends the color toward the whole-screen average
+so ceiling lamps behind the viewer keep the room harmonious. Positions are
+saved per room under `screenOptions` (`positions`: `{x, y, z}`) in
+`hue-theme.json`. Saved 2D positions appear in the new editor and keep their
+original sampling until you move the light. The editor and stream share
+the same defaults for unplaced lights. They use the bridge's Entertainment
+Area positions when available and otherwise follow the saved **party light
+order** in a left-to-right layout. The Hue app layout is read-only.
 
 A Hue Entertainment channel sends one color to all its lights. If any light in
 a channel is switched off or unreachable when Screen Sync starts, Screen Sync

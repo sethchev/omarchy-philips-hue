@@ -8,7 +8,9 @@ import time
 
 import hue_client as hue
 from hue_entertainment import entertainment_credentials
-from hue_music import ColorSmoother, choose_area, starting_colors
+from hue_music import (
+    ColorSmoother, choose_area, index_entertainment_areas, match_entertainment_area, starting_colors,
+)
 from hue_stream import Dtls, encode_frame
 from hue_transport import DeadlineExceeded, OutputLimitExceeded, operation_deadline, read_command_output
 
@@ -25,9 +27,15 @@ SCREEN_X0 = 0.22
 SCREEN_X1 = 0.78
 SCREEN_Y0 = 0.18
 SCREEN_Y1 = 0.62
+# Room height span of the screen on the front wall (shared with ScreenMap.qml).
+SCREEN_Z0 = 0.25
+SCREEN_Z1 = 0.75
 ZONE_HALF = 0.12
+ROOM_ZONE_HALF = 0.08
 AMBIENT_BLEND = 0.5
 AMBIENT_MAX = 0.6
+ROOM_AMBIENT_MAX = 0.85
+DEPTH_BLEND = 0.7
 
 
 def _tokens(data, count):
@@ -96,6 +104,72 @@ def _saved_position(value):
     return float(x), float(y)
 
 
+def _configured_position(value):
+    """Read either coordinate format without changing how a saved light samples."""
+    if not isinstance(value, dict):
+        return None
+    keys = set(value)
+    if keys == {"x", "y"}:
+        return _saved_position(value)
+    if keys != {"x", "y", "z"}:
+        return None
+    coords = value["x"], value["y"], value["z"]
+    if any(isinstance(item, bool) or not isinstance(item, (int, float)) or
+           not math.isfinite(item) or not 0.0 <= item <= 1.0 for item in coords):
+        return None
+    return tuple(float(item) for item in coords)
+
+
+def bridge_room_position(x, y, z):
+    """Convert Hue bridge entertainment coordinates to local room coordinates.
+
+    Bridge: x left(-1)..right(+1), y rear(-1)..front screen(+1), z floor(-1)..ceiling(+1).
+    Local room: x 0..1 left..right, y 0 at screen..1 far, z 0 floor..1 ceiling.
+    """
+    return ((float(x) + 1.0) / 2.0, (1.0 - float(y)) / 2.0, (float(z) + 1.0) / 2.0)
+
+
+def bridge_light_positions(area, channels):
+    """Use each light's channel positions to give it one default in the editor and stream."""
+    positions = {}
+    for channel in area.get("channels", []):
+        point = channel.get("position")
+        if not isinstance(point, dict):
+            continue
+        coordinates = tuple(point.get(axis) for axis in ("x", "y", "z"))
+        if all(isinstance(value, (int, float)) and not isinstance(value, bool) and
+               -1.0 <= value <= 1.0 for value in coordinates):
+            positions[channel["channel_id"]] = bridge_room_position(*coordinates)
+    by_light = {}
+    for channel_id, members in channels:
+        if channel_id in positions:
+            for light_id in members:
+                by_light.setdefault(light_id, []).append(positions[channel_id])
+    return {light_id: dict(zip(("x", "y", "z"),
+                               (math.fsum(axis) / len(points) for axis in zip(*points))))
+            for light_id, points in by_light.items()}
+
+
+@hue._normalized_response
+def bridge_room_layouts(resources, state):
+    """Preview the same Entertainment Area and defaults used when the stream starts."""
+    areas = index_entertainment_areas(resources)
+    if not areas:
+        return {}
+    layouts = {}
+    for room_id, group in state["groups"].items():
+        if group.get("type") not in ("Room", "Zone"):
+            continue
+        try:
+            area, channels, _ = match_entertainment_area(areas, state, room_id, allow_active=True)
+        except hue.HueError:
+            continue
+        positions = bridge_light_positions(area, channels)
+        if positions:
+            layouts[room_id] = positions
+    return layouts
+
+
 def _box_average(pixels, width, height, start_x, end_x, start_y, end_y):
     red = green = blue = 0
     for y in range(start_y, end_y):
@@ -108,13 +182,13 @@ def _box_average(pixels, width, height, start_x, end_x, start_y, end_y):
     return red / total, green / total, blue / total
 
 
-def _zone_average(pixels, width, height, x, y):
+def _zone_average(pixels, width, height, x, y, half=ZONE_HALF):
     x = max(0.0, min(1.0, x))
     y = max(0.0, min(1.0, y))
-    start_x = max(0, min(width - 1, math.floor((x - ZONE_HALF) * width)))
-    end_x = max(start_x + 1, min(width, math.ceil((x + ZONE_HALF) * width)))
-    start_y = max(0, min(height - 1, math.floor((y - ZONE_HALF) * height)))
-    end_y = max(start_y + 1, min(height, math.ceil((y + ZONE_HALF) * height)))
+    start_x = max(0, min(width - 1, math.floor((x - half) * width)))
+    end_x = max(start_x + 1, min(width, math.ceil((x + half) * width)))
+    start_y = max(0, min(height - 1, math.floor((y - half) * height)))
+    end_y = max(start_y + 1, min(height, math.ceil((y + half) * height)))
     return _box_average(pixels, width, height, start_x, end_x, start_y, end_y)
 
 
@@ -141,6 +215,32 @@ def spatial_colors(width, height, pixels, positions):
         blend = min(AMBIENT_MAX, outside * AMBIENT_BLEND)
         colors.append(tuple(local[channel] * (1 - blend) + whole[channel] * blend
                             for channel in range(3)))
+    return colors
+
+
+def spatial_colors_room(width, height, pixels, positions):
+    """Sample each light from local room coordinates (x, depth, height) in [0,1]^3."""
+    if not isinstance(positions, (list, tuple)) or not 1 <= len(positions) <= MAX_POSITIONED_LIGHTS:
+        raise hue.HueError("Screen Sync requires between 1 and 64 positioned color lights")
+    whole = _box_average(pixels, width, height, 0, width, 0, height)
+    colors = []
+    for position in positions:
+        if not isinstance(position, (list, tuple)) or len(position) != 3:
+            raise hue.HueError("Invalid Screen Sync light position")
+        x, depth, z = position
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or
+               not math.isfinite(v) or not 0.0 <= v <= 1.0 for v in (x, depth, z)):
+            raise hue.HueError("Invalid Screen Sync light position")
+        # x picks the screen column, z the screen row (top of the room is the
+        # top of the screen), so what the light shows follows its placement.
+        # Depth does not pick a screen area: a light at the front wall mirrors
+        # its spot, and farther back it fades toward the whole-room color.
+        screen_x = (x - SCREEN_X0) / (SCREEN_X1 - SCREEN_X0)
+        screen_y = (SCREEN_Z1 - z) / (SCREEN_Z1 - SCREEN_Z0)
+        local = _zone_average(pixels, width, height, screen_x, screen_y, ROOM_ZONE_HALF)
+        outside = max(0.0, -screen_x, screen_x - 1.0, -screen_y, screen_y - 1.0)
+        blend = min(ROOM_AMBIENT_MAX, outside * AMBIENT_BLEND + depth * DEPTH_BLEND)
+        colors.append(tuple(local[c] * (1 - blend) + whole[c] * blend for c in range(3)))
     return colors
 
 
@@ -187,12 +287,11 @@ class ScreenSession:
         self.room_id = room_id
         self.settings = {}
         self.brightness = DEFAULT_BRIGHTNESS
-        self.zone_ids = []
-        self.positions = {}
         self.last_settings = 0.0
         resources = self.client._v2_data()
         state = self.client._normalize_v2(resources)
         self.area, self.channels, self.lights = choose_area(resources, state, room_id)
+        self.bridge_positions = bridge_light_positions(self.area, self.channels)
         active_lights = {key for key, light in self.lights.items()
                          if light["state"].get("on") and light["state"].get("reachable", True)}
         # A stream frame sends one color for the entire channel, including
@@ -235,16 +334,23 @@ class ScreenSession:
             brightness = DEFAULT_BRIGHTNESS
         self.brightness = max(0.1, min(1.0, float(brightness)))
         self.settings_stamp = self.config_stamp()
-        self.zone_ids = [key for key in ordered_ids(self.group, self.settings) if key in self.lights]
-        self.zone_ids += [key for key in self.lights if key not in self.zone_ids]
-        positions = options.get("positions", {}) if isinstance(options, dict) else {}
-        if not isinstance(positions, dict):
-            positions = {}
-        self.positions = default_positions(self.zone_ids)
-        for light_id in self.zone_ids:
-            position = _saved_position(positions.get(light_id))
-            if position:
-                self.positions[light_id] = position
+        zone_ids = [key for key in ordered_ids(self.group, self.settings) if key in self.lights]
+        if not 1 <= len(zone_ids) <= MAX_POSITIONED_LIGHTS:
+            raise hue.HueError("Screen Sync requires between 1 and 64 positioned color lights")
+        defaults = default_positions(zone_ids)
+        saved_positions = options.get("positions", {}) if isinstance(options, dict) else {}
+        if not isinstance(saved_positions, dict):
+            saved_positions = {}
+        self.legacy_positions = {}
+        self.room_positions = {}
+        for light_id in zone_ids:
+            position = _configured_position(saved_positions.get(light_id))
+            if position is None:
+                position = _configured_position(self.bridge_positions.get(light_id))
+            if position is None:
+                position = (defaults[light_id][0], 0.0, 0.5)
+            target = self.legacy_positions if len(position) == 2 else self.room_positions
+            target[light_id] = position
 
     @staticmethod
     def config_stamp():
@@ -254,8 +360,13 @@ class ScreenSession:
             return None
 
     def screen_colors(self, data):
-        sampled = sample_colors(data, [self.positions[key] for key in self.zone_ids])
-        by_light = dict(zip(self.zone_ids, sampled))
+        """Sample screen for each channel, averaging member lights."""
+        image = parse_ppm(data)
+        by_light = {}
+        for positions, sample in ((self.legacy_positions, spatial_colors),
+                                  (self.room_positions, spatial_colors_room)):
+            if positions:
+                by_light.update(zip(positions, sample(*image, list(positions.values()))))
         targets = []
         for channel_id, light_ids in self.channels:
             if channel_id in self.dark_channels:

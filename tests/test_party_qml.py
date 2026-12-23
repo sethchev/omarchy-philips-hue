@@ -86,7 +86,8 @@ ShellRoot {
               hasCt:true, ct:250, ctMin:153, ctMax:500, hue:0, sat:254, xy:[], colormode:"hs"},
         "2": {id:"2", apiId:"2", name:"Shelf", on:true, hasColor:true, reachable:true, hasBri:true, bri:127,
               hasCt:true, ct:250, ctMin:153, ctMax:500, hue:0, sat:254, xy:[], colormode:"hs"}}
-      panel.rooms = [{id:"room", name:"Office", lightIds:["1","2"]}]
+      panel.rooms = [{id:"room", name:"Office", lightIds:["1","2"],
+                      screenPositions: {"1": {x: 0.1, y: 0.9, z: 0.5}}}]
       panel.assembleRooms()
       panel.expandedRooms = ({room:true})
       panel.musicRooms = ({room:true})
@@ -129,10 +130,9 @@ ShellRoot {
       if (!screenToggle || !screenToggle.visible || !screenBrightness) { Qt.exit(25); return }
       screenBrightness.moved(0.35)
       if (panel.screenOption("room", "brightness") !== 0.35) { Qt.exit(26); return }
-      var arrangeScreen = findButton(panel, "Arrange lights around screen")
+      var arrangeScreen = findButton(panel, "Arrange lights in 3D room")
       if (!arrangeScreen || !arrangeScreen.focusable) { Qt.exit(27); return }
       arrangeScreen.clicked()
-      panel.setScreenPosition("room", "1", 0.1, 0.9)
     }
   }
   Timer {
@@ -166,13 +166,18 @@ ShellRoot {
         if (!loader.item) { Qt.exit(15); return }
         var mapLoader = findObject(panel, "screenMap-room")
         if (!mapLoader || !mapLoader.item || mapLoader.item.lights.length !== 2) { Qt.exit(28); return }
+        mapLoader.item.selectedId = "1"
+        var height = findObject(panel, "screenAxis-z")
+        if (!height || height.value !== 0.5) { Qt.exit(31); return }
+        height.moved(0.3)
         var deskMarker = findObject(panel, "screenMarker-1")
         var shelfMarker = findObject(panel, "screenMarker-2")
         if (!deskMarker || !shelfMarker) { Qt.exit(29); return }
         var deskCenterX = (deskMarker.x + deskMarker.width / 2) / deskMarker.parent.width
         var deskCenterY = (deskMarker.y + deskMarker.height / 2) / deskMarker.parent.height
-        if (Math.abs(deskCenterX - 0.1) > 0.001 || Math.abs(deskCenterY - 0.9) > 0.001
-            || shelfMarker.position.x !== 0.22 || shelfMarker.position.y !== 0.4) {
+        if (Math.abs(deskCenterX - 0.362) > 0.001 || Math.abs(deskCenterY - 0.432) > 0.001
+            || shelfMarker.position.x !== 0.22 || shelfMarker.position.y !== 0
+            || shelfMarker.position.z !== 0.5) {
           console.error("Unexpected screen marker positions", deskCenterX, deskCenterY,
                         shelfMarker.position.x, shelfMarker.position.y)
           Qt.exit(30); return
@@ -247,7 +252,10 @@ if sys.argv[1:4] == ["party", "start", "room"]:
             options = [json.loads(call[2]) for call in calls if call[0] == 'write-music-options']
             self.assertEqual(options, [{'idle': 0.15, 'peak': 0.8, 'sensitivity': 0.25, 'pace': 1.5, 'timing': -0.12}])
             screen_options = [json.loads(call[2]) for call in calls if call[0] == 'write-screen-options']
-            self.assertEqual(screen_options, [{'brightness': 0.35, 'positions': {'1': {'x': 0.1, 'y': 0.9}}}])
+            self.assertEqual(screen_options, [
+                {'brightness': 0.35},
+                {'brightness': 0.35, 'positions': {'1': {'x': 0.1, 'y': 0.9, 'z': 0.3}}},
+            ])
             for failure in ('TypeError', 'ReferenceError', 'Unable to assign', 'Binding loop',
                             'Failed to load configuration', 'Cannot assign to non-existent property'):
                 self.assertNotIn(failure, output)

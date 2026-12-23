@@ -102,7 +102,12 @@ class Party:
     def publish(self):
         beats = {}
         tracking = {}
+        screen_positions = {}
         for room_id, session in self.sessions.items():
+            if session.get("screen"):
+                positions = session["screen"].bridge_positions
+                if isinstance(positions, dict):
+                    screen_positions[room_id] = positions
             if session.get("music"):
                 count = getattr(getattr(session["music"], "analyzer", None), "beats", 0)
                 beats[room_id] = count if isinstance(count, int) else 0
@@ -118,6 +123,7 @@ class Party:
             "lights": sorted({item for session in self.sessions.values() for item in session["members"]}),
             "musicRooms": {key: True for key, session in self.sessions.items() if session.get("music")},
             "screenRooms": {key: True for key, session in self.sessions.items() if session.get("screen")},
+            "screenBridgePositions": screen_positions,
             "musicBeats": beats,
             "musicTracking": tracking,
             "error": self.error}
