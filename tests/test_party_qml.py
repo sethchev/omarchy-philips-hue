@@ -129,10 +129,10 @@ ShellRoot {
       if (!screenToggle || !screenToggle.visible || !screenBrightness) { Qt.exit(25); return }
       screenBrightness.moved(0.35)
       if (panel.screenOption("room", "brightness") !== 0.35) { Qt.exit(26); return }
-      var arrangeScreen = findButton(panel, "Arrange lights around screen")
+      var arrangeScreen = findButton(panel, "Arrange lights in 3D room")
       if (!arrangeScreen || !arrangeScreen.focusable) { Qt.exit(27); return }
       arrangeScreen.clicked()
-      panel.setScreenPosition("room", "1", 0.1, 0.9)
+      panel.setScreenPosition("room", "1", 0.1, 0.9, 0.3)
     }
   }
   Timer {
@@ -171,8 +171,9 @@ ShellRoot {
         if (!deskMarker || !shelfMarker) { Qt.exit(29); return }
         var deskCenterX = (deskMarker.x + deskMarker.width / 2) / deskMarker.parent.width
         var deskCenterY = (deskMarker.y + deskMarker.height / 2) / deskMarker.parent.height
-        if (Math.abs(deskCenterX - 0.1) > 0.001 || Math.abs(deskCenterY - 0.9) > 0.001
-            || shelfMarker.position.x !== 0.22 || shelfMarker.position.y !== 0.4) {
+        if (Math.abs(deskCenterX - 0.362) > 0.001 || Math.abs(deskCenterY - 0.432) > 0.001
+            || shelfMarker.position.x !== 0.22 || shelfMarker.position.y !== 0.1
+            || shelfMarker.position.z !== 0.5) {
           console.error("Unexpected screen marker positions", deskCenterX, deskCenterY,
                         shelfMarker.position.x, shelfMarker.position.y)
           Qt.exit(30); return
@@ -247,7 +248,7 @@ if sys.argv[1:4] == ["party", "start", "room"]:
             options = [json.loads(call[2]) for call in calls if call[0] == 'write-music-options']
             self.assertEqual(options, [{'idle': 0.15, 'peak': 0.8, 'sensitivity': 0.25, 'pace': 1.5, 'timing': -0.12}])
             screen_options = [json.loads(call[2]) for call in calls if call[0] == 'write-screen-options']
-            self.assertEqual(screen_options, [{'brightness': 0.35, 'positions': {'1': {'x': 0.1, 'y': 0.9}}}])
+            self.assertEqual(screen_options, [{'brightness': 0.35, 'positions': {'1': {'x': 0.1, 'y': 0.9, 'z': 0.3}}}])
             for failure in ('TypeError', 'ReferenceError', 'Unable to assign', 'Binding loop',
                             'Failed to load configuration', 'Cannot assign to non-existent property'):
                 self.assertNotIn(failure, output)

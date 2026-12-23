@@ -928,9 +928,10 @@ def validate_screen_options(options):
                 raise HueError("Invalid Screen Sync positions")
             for light_id, position in value.items():
                 if (not isinstance(light_id, str) or not _SAFE_ID.fullmatch(light_id) or
-                        not isinstance(position, dict) or set(position) != {"x", "y"}):
+                        not isinstance(position, dict) or
+                        set(position) not in ({"x", "y"}, {"x", "y", "z"})):
                     raise HueError("Invalid Screen Sync position")
-                for axis in ("x", "y"):
+                for axis in position:
                     coordinate = position[axis]
                     if (isinstance(coordinate, bool) or
                             not isinstance(coordinate, (int, float)) or

@@ -76,6 +76,36 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(screen.sample_colors(image, [upper]), [(1.0, 0.0, 0.0)])
         self.assertEqual(screen.sample_colors(image, [lower]), [(0.0, 1.0, 0.0)])
 
+    def test_room_positions_sample_horizontal_vertical_and_depth(self):
+        columns = [255, 0, 0] * 10 + [0, 0, 255] * 10
+        image = ppm(20, 10, columns * 10)
+        left = (screen.SCREEN_X0, 0.0, 0.5)
+        right = (screen.SCREEN_X1, 0.0, 0.5)
+        self.assertEqual(screen.spatial_colors_room(*screen.parse_ppm(image), [left]), [(1.0, 0.0, 0.0)])
+        self.assertEqual(screen.spatial_colors_room(*screen.parse_ppm(image), [right]), [(0.0, 0.0, 1.0)])
+        # Farther from the screen blends toward the whole-screen average.
+        far = screen.spatial_colors_room(*screen.parse_ppm(image), [(screen.SCREEN_X0, 1.0, 0.5)])[0]
+        self.assertAlmostEqual(far[0], 1.0 - screen.DEPTH_BLEND * 0.5)
+        self.assertAlmostEqual(far[2], screen.DEPTH_BLEND * 0.5)
+        near = screen.spatial_colors_room(*screen.parse_ppm(image), [(screen.SCREEN_X0, 0.0, 0.5)])[0]
+        self.assertEqual(near, (1.0, 0.0, 0.0))
+        # Height follows the screen drawn in ScreenMap.qml: z 0.75 is the top,
+        # z 0.25 the bottom, and beyond those clamps to the edge rows.
+        rows = [255, 0, 0] * 20
+        image = ppm(20, 10, rows * 5 + [0, 255, 0] * 20 * 5)
+        top = screen.spatial_colors_room(*screen.parse_ppm(image), [(0.5, 0.0, screen.SCREEN_Z1)])[0]
+        bottom = screen.spatial_colors_room(*screen.parse_ppm(image), [(0.5, 0.0, screen.SCREEN_Z0)])[0]
+        self.assertEqual(top, (1.0, 0.0, 0.0))
+        self.assertEqual(bottom, (0.0, 1.0, 0.0))
+        # Above or below the screen still picks the edge row, blended with ambient.
+        above = screen.spatial_colors_room(*screen.parse_ppm(image), [(0.5, 0.0, 1.0)])[0]
+        below = screen.spatial_colors_room(*screen.parse_ppm(image), [(0.5, 0.0, 0.0)])[0]
+        self.assertGreater(above[0], above[1])
+        self.assertGreater(below[1], below[0])
+        middle = screen.spatial_colors_room(*screen.parse_ppm(image), [(0.5, 0.0, 0.5)])[0]
+        self.assertAlmostEqual(middle[0], 0.5)
+        self.assertAlmostEqual(middle[1], 0.5)
+
     def test_far_lights_blend_toward_the_whole_screen_average(self):
         row = [255, 0, 0] * 10 + [0, 0, 255] * 10
         image = ppm(20, 10, row * 10)
@@ -168,6 +198,11 @@ class ScreenOptionsTests(unittest.TestCase):
                 cli.main(['hue-api.py', 'write-screen-options', 'room', json.dumps(options)])
                 expected = {'scene': True, 'screenOptions': {'room': options}}
                 self.assertEqual(hue.read_theme_config(), expected)
+                room_options = {'brightness': 0.45,
+                                'positions': {'1': {'x': 0.25, 'y': 0.8, 'z': 0.6}}}
+                cli.main(['hue-api.py', 'write-screen-options', 'room', json.dumps(room_options)])
+                expected = {'scene': True, 'screenOptions': {'room': room_options}}
+                self.assertEqual(hue.read_theme_config(), expected)
                 too_many = {str(index): {'x': 0.5, 'y': 0.5} for index in range(65)}
                 for invalid in ({'brightness': 0.05}, {'brightness': 1.1}, {'brightness': True},
                                 {'brightness': float('nan')}, {'brightness': 0.5, 'other': 1}, {'unknown': 1},
@@ -177,7 +212,9 @@ class ScreenOptionsTests(unittest.TestCase):
                                 {'positions': {'1': {'x': True, 'y': 0.5}}},
                                 {'positions': {'1': {'x': float('nan'), 'y': 0.5}}},
                                 {'positions': {'1': {'x': 0.5}}},
-                                {'positions': {'1': {'x': 0.5, 'y': 0.5, 'z': 0.5}}},
+                                {'positions': {'1': {'x': 0.5, 'y': 0.5, 'z': 1.1}}},
+                                {'positions': {'1': {'x': 0.5, 'y': 0.5, 'z': True}}},
+                                {'positions': {'1': {'x': 0.5, 'z': 0.5}}},
                                 {'positions': too_many}):
                     with self.subTest(invalid=invalid), self.assertRaises(hue.HueError):
                         cli.main(['hue-api.py', 'write-screen-options', 'room', json.dumps(invalid)])
@@ -217,7 +254,7 @@ class ScreenLifecycleTests(unittest.TestCase):
         base = screen.time.monotonic()
         session.started = base - 1
         packets = []
-        for tick in range(1, 20):
+        for tick in range(1, 30):
             with mock.patch.object(screen.time, 'monotonic', return_value=base + tick * 0.2):
                 session.frame()
             packets.append(self.transport.send.call_args.args[0])
@@ -302,6 +339,30 @@ class ScreenLifecycleTests(unittest.TestCase):
                 self.assertAlmostEqual(targets[0][1], 0.5)
                 self.assertAlmostEqual(targets[0][3], 0.0)
                 session.close()
+
+    def test_bridge_3d_layout_maps_to_light_ids_and_saved_room_positions_win(self):
+        items = resources()
+        for item in items:
+            if item.get('type') == 'entertainment_configuration':
+                item['channels'][0]['position'] = {'x': 1.0, 'y': 1.0, 'z': 0.0}
+                item['channels'][1]['position'] = {'x': -1.0, 'y': 1.0, 'z': 1.0}
+        session = screen.ScreenSession('4')
+        self.assertEqual(session._load_bridge_positions(items),
+                         {'1': (1.0, 1.0, 0.0), '2': (-1.0, 1.0, 1.0)})
+        self.assertEqual(screen.bridge_room_position(1.0, 1.0, 0.0), (1.0, 0.0, 0.5))
+        self.assertEqual(screen.bridge_room_position(-1.0, -1.0, 1.0), (0.0, 1.0, 1.0))
+        session.close()
+        self.settings = {'screenOptions': {'4': {
+            'brightness': 0.5,
+            'positions': {'1': {'x': 0.78, 'y': 0.0, 'z': 0.5},
+                          '2': {'x': 0.22, 'y': 0.0, 'z': 0.5}}}}}
+        session = screen.ScreenSession('4')
+        session.saturation = 1.0
+        targets = session.screen_colors(self.capture.read())
+        self.assertAlmostEqual(targets[0][3], 0.5)
+        self.assertAlmostEqual(targets[0][1], 0.0)
+        self.assertAlmostEqual(targets[1][1], 0.5)
+        session.close()
 
     def test_handshake_failure_stops_area_and_invalid_brightness_falls_back(self):
         self.settings = {'screenOptions': {'4': {'brightness': 9}}}

@@ -687,31 +687,42 @@ test('screen light map positions default by party order and persist with brightn
     {id: '1', name: 'One', hasColor: true, on: true, reachable: true},
     {id: '2', name: 'Two', hasColor: true, on: true, reachable: true}
   ]};
-  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.22, y: 0.4});
-  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.4});
+  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.22, y: 0.1, z: 0.5});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.1, z: 0.5});
   h.root.setScreenPosition('room', '1', 1.2, -0.3);
-  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0});
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0, z: 0.5});
   h.root.setScreenOption('room', 'brightness', 0.42);
-  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0});
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['1']), {x: 1, y: 0, z: 0.5});
   h.root.setScreenPosition('room', '2', NaN, 0.5);
   h.root.setScreenPosition('room', '2', 0.5, 0.9999);
-  assert.deepEqual(plain(h.root.screenOptions.room.positions['2']), {x: 0.5, y: 1});
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['2']), {x: 0.5, y: 1, z: 0.5});
+  h.root.setScreenPosition('room', '2', 0.5, 1, 1.4);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['2']), {x: 0.5, y: 1, z: 1});
+  h.root.setScreenPosition('room', '2', 0.5, 1, -0.2);
+  assert.deepEqual(plain(h.root.screenOptions.room.positions['2']), {x: 0.5, y: 1, z: 0});
+  h.root.setScreenPosition('room', '2', 0.5, 1, 0.5);
   assert.equal(h.screenOptionsTimer.count, 1);
   h.root.flushScreenOptions();
   assert.equal(h.actionProc.command[5], 'write-screen-options');
   assert.equal(h.actionProc.command[6], 'room');
   assert.deepEqual(JSON.parse(h.actionProc.command[7]), {
-    positions: {1: {x: 1, y: 0}, 2: {x: 0.5, y: 1}}, brightness: 0.42
+    positions: {1: {x: 1, y: 0, z: 0.5}, 2: {x: 0.5, y: 1, z: 0.5}}, brightness: 0.42
   });
   completeAction(h);
+  // Legacy 2D map positions are converted to room coordinates.
   h.root.applyThemeSettings({screenOptions: {room: {
     brightness: 0.4, positions: {1: {x: 0.3, y: 0.6}}
   }}});
-  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.3, y: 0.6});
-  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.78, y: 0.4});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.3, y: 0, z: 0.045});
+  assert.deepEqual(plain(h.root.screenPosition(room, '2')), {x: 0.78, y: 0.1, z: 0.5});
+  h.root.applyThemeSettings({screenOptions: {room: {positions: {1: {x: 0.3, y: 0.9, z: 0.7}}}}});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.3, y: 0.9, z: 0.7});
+  h.root.applyThemeSettings({screenOptions: {room: {positions: {1: {x: 0.3, y: 0.9}}}},
+    partyOrder: {room: ['2', '1']}});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.3, y: 0.737, z: 0.5});
   h.root.applyThemeSettings({screenOptions: {room: {positions: {1: {x: 7, y: 'bad'}}}},
     partyOrder: {room: ['2', '1']}});
-  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.4});
+  assert.deepEqual(plain(h.root.screenPosition(room, '1')), {x: 0.78, y: 0.1, z: 0.5});
 });
 
 test('concert brightness controls default to 10/75 and cannot cross each other', () => {
