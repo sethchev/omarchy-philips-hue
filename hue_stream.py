@@ -75,9 +75,9 @@ class Dtls:
             if not self.context:
                 raise HueError("Could not initialize DTLS")
             # SSL_CTRL_SET_MIN/MAX_PROTO_VERSION; DTLS1_2_VERSION from OpenSSL headers.
-            if self.api.SSL_CTX_ctrl(self.context, 123, 0xFEFD, None) != 1 or \
-               self.api.SSL_CTX_ctrl(self.context, 124, 0xFEFD, None) != 1 or \
-               self.api.SSL_CTX_set_cipher_list(self.context, b"PSK-AES128-GCM-SHA256") != 1:
+            if (self.api.SSL_CTX_ctrl(self.context, 123, 0xFEFD, None) != 1 or
+                    self.api.SSL_CTX_ctrl(self.context, 124, 0xFEFD, None) != 1 or
+                    self.api.SSL_CTX_set_cipher_list(self.context, b"PSK-AES128-GCM-SHA256") != 1):
                 raise HueError("OpenSSL lacks Hue's DTLS cipher")
             self.api.SSL_CTX_set_psk_client_callback(self.context, self.callback)
             self.ssl = self.api.SSL_new(self.context)

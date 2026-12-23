@@ -65,7 +65,7 @@ BorderSurface {
     : Style.controlFill(activeFocus, _hot, foreground, accent)
   borderSpec: _borderSpec
 
-  Behavior on color { ColorAnimation { duration: 100 } }
+  Behavior on color { ColorAnimation { duration: Style.duration(100) } }
 
   // Declared before the content row so it sits below the switch in z-order:
   // it only tracks hover for the row highlight and must not swallow the
