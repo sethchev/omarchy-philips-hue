@@ -19,6 +19,7 @@ BorderSurface {
   id: root
 
   property string label: ""
+  property bool wrapLabel: false
   property string description: ""
   property bool checked: false
 
@@ -96,6 +97,8 @@ BorderSurface {
         font.family: root.fontFamily
         font.pixelSize: root.titleSize
         font.bold: true
+        wrapMode: root.wrapLabel ? Text.WordWrap : Text.NoWrap
+        maximumLineCount: root.wrapLabel ? 2 : 1
         elide: Text.ElideRight
         width: parent.width
       }

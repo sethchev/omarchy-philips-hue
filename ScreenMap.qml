@@ -3,7 +3,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-Column {
+Grid {
   id: root
   required property var room
   required property var controller
@@ -16,7 +16,11 @@ Column {
     }
     return root.lights.length > 0 ? root.lights[0] : null
   }
-  spacing: Style.space(4)
+  readonly property bool wide: width >= Style.space(500)
+  readonly property real detailsWidth: wide ? Math.max(Style.space(190), width * 0.36) : width
+  columns: wide ? 2 : 1
+  columnSpacing: Style.space(10)
+  rowSpacing: Style.space(4)
 
   // Local room coordinates, only stored in hue-theme.json: x 0 left..1 right,
   // y 0 at the screen..1 far, z 0 floor..1 ceiling. The bridge Entertainment
@@ -83,7 +87,8 @@ Column {
 
   BorderSurface {
     id: mapSurface
-    width: parent.width
+    objectName: "screenMapSurface"
+    width: root.wide ? root.width - root.detailsWidth - root.columnSpacing : root.width
     height: Style.space(236)
     radius: Style.cornerRadius
     clip: true
@@ -255,106 +260,115 @@ Column {
     }
   }
 
-  Flow {
-    width: parent.width
-    spacing: Style.space(8)
+  Column {
+    objectName: "screenMapDetails"
+    width: root.detailsWidth
+    spacing: Style.space(6)
 
-    Repeater {
-      model: root.lights
+    Flow {
+      width: parent.width
+      spacing: Style.space(8)
 
-      Text {
-        id: legendItem
-        required property var modelData
-        required property int index
-        readonly property bool selected: root.currentLight !== null && root.currentLight.id === modelData.id
-        text: (index + 1) + " " + modelData.name + (modelData.on && modelData.reachable !== false ? "" : " (off)")
-        textFormat: Text.PlainText
-        color: selected ? Commons.Color.accent : root.bar.foreground
-        font.family: root.bar.fontFamily
-        font.pixelSize: Style.font.caption
-        font.bold: selected
-        elide: Text.ElideRight
+      Repeater {
+        model: root.lights
 
-        MouseArea {
-          anchors.fill: parent
-          cursorShape: Qt.PointingHandCursor
-          onClicked: root.selectedId = legendItem.modelData.id
+        Text {
+          id: legendItem
+          required property var modelData
+          required property int index
+          readonly property bool selected: root.currentLight !== null && root.currentLight.id === modelData.id
+          text: (index + 1) + " " + modelData.name + (modelData.on && modelData.reachable !== false ? "" : " (off)")
+          textFormat: Text.PlainText
+          color: selected ? Commons.Color.accent : root.bar.foreground
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.caption
+          font.bold: selected
+          width: Math.min(implicitWidth, parent.width)
+          elide: Text.ElideRight
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.selectedId = legendItem.modelData.id
+          }
         }
       }
     }
-  }
 
-  Column {
-    visible: root.currentLight !== null
-    width: parent.width
-    spacing: Style.space(2)
+    Column {
+      visible: root.currentLight !== null
+      width: parent.width
+      spacing: Style.space(2)
+
+      Text {
+        width: parent.width
+        text: root.currentLight === null ? ""
+          : "Selected light: " + root.lightNumber(root.currentLight) + " " + root.currentLight.name
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: root.bar.foreground
+        font.family: root.bar.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+      }
+
+      Repeater {
+        model: root.axisRows
+
+        Row {
+          id: axisRow
+          required property var modelData
+          width: parent.width
+          spacing: Style.space(8)
+
+          Text {
+            width: Style.space(68)
+            anchors.verticalCenter: parent.verticalCenter
+            text: axisRow.modelData.label
+            textFormat: Text.PlainText
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+          }
+
+          PanelSlider {
+            objectName: "screenAxis-" + axisRow.modelData.key
+            width: Math.max(0, parent.width - x - axisValue.width - parent.spacing)
+            Accessible.name: axisRow.modelData.label
+            Accessible.description: axisRow.modelData.hint
+            bar: root.bar
+            minimum: 0
+            maximum: 1
+            step: 0.05
+            value: root.selectedAxisValue(axisRow.modelData.key)
+            onMoved: function(value) { root.setAxis(axisRow.modelData.key, value) }
+            onReleased: function(value) { root.setAxis(axisRow.modelData.key, value) }
+          }
+
+          Text {
+            id: axisValue
+            width: Style.space(34)
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignRight
+            text: Math.round(root.selectedAxisValue(axisRow.modelData.key) * 100) + "%"
+            textFormat: Text.PlainText
+            color: root.bar.foreground
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
+      }
+    }
 
     Text {
       width: parent.width
-      text: root.currentLight === null ? ""
-        : "Selected light: " + root.lightNumber(root.currentLight) + " " + root.currentLight.name
+      text: "Drag to move. Scroll or use ↑/↓ for height."
       textFormat: Text.PlainText
-      elide: Text.ElideRight
-      color: root.bar.foreground
+      wrapMode: Text.WordWrap
+      color: Qt.darker(root.bar.foreground, 1.35)
       font.family: root.bar.fontFamily
       font.pixelSize: Style.font.caption
-      font.bold: true
     }
-
-    Repeater {
-      model: root.axisRows
-
-      Row {
-        id: axisRow
-        required property var modelData
-        width: parent.width
-        spacing: Style.space(8)
-
-        Text {
-          width: Style.space(84)
-          anchors.verticalCenter: parent.verticalCenter
-          text: axisRow.modelData.label
-          textFormat: Text.PlainText
-          color: root.bar.foreground
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
-        }
-
-        PanelSlider {
-          objectName: "screenAxis-" + axisRow.modelData.key
-          width: parent.width - x - axisValue.width - parent.spacing
-          bar: root.bar
-          minimum: 0
-          maximum: 1
-          step: 0.05
-          value: root.selectedAxisValue(axisRow.modelData.key)
-          onMoved: function(value) { root.setAxis(axisRow.modelData.key, value) }
-          onReleased: function(value) { root.setAxis(axisRow.modelData.key, value) }
-        }
-
-        Text {
-          id: axisValue
-          width: Style.space(44)
-          anchors.verticalCenter: parent.verticalCenter
-          horizontalAlignment: Text.AlignRight
-          text: Math.round(root.selectedAxisValue(axisRow.modelData.key) * 100) + "%"
-          textFormat: Text.PlainText
-          color: root.bar.foreground
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-      }
-    }
-  }
-
-  Text {
-    width: parent.width
-    text: "Click a marker or a name to pick a light. Drag it across the room, use the mouse wheel or up/down arrows for height, or move the three sliders for exact values: left/right picks the screen column, height picks the top/bottom, and depth fades the color toward the room average. A light near the screen copies its part of the screen. Positions are saved only in this panel, so your Hue app layout is unchanged."
-    textFormat: Text.PlainText
-    wrapMode: Text.WordWrap
-    color: Qt.darker(root.bar.foreground, 1.35)
-    font.family: root.bar.fontFamily
-    font.pixelSize: Style.font.caption
   }
 }

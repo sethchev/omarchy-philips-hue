@@ -35,12 +35,13 @@ Item {
   property bool open: false
   property bool centerOnBar: false
   property Item focusTarget
+  property int widthCap: 0
   property int contentWidth: 380
   property int contentHeight: 600
   width: contentWidth
   height: contentHeight
-  function fittedContentWidth(value) { return value }
-  function fittedContentHeight(value) { return value }
+  function fittedContentWidth(value) { return widthCap > 0 ? Math.min(widthCap, value) : value }
+  function fittedContentHeight(value, cap) { return Math.min(value, cap || value) }
 }
 ''')
             panel_path = plugin / 'Panel.qml'
@@ -64,6 +65,14 @@ ShellRoot {
     if (!item.children) return null
     for (var i = 0; i < item.children.length; i++) {
       var found = findButton(item.children[i], text)
+      if (found) return found
+    }
+    return null
+  }
+  function findLabel(item, text) {
+    if (item.text === text && item.truncated !== undefined) return item
+    for (var i = 0; item.children && i < item.children.length; i++) {
+      var found = findLabel(item.children[i], text)
       if (found) return found
     }
     return null
@@ -103,6 +112,23 @@ ShellRoot {
       if (!title || title.textFormat !== Text.PlainText || title.text !== "Hue Lights (<b>Blue</b>)") {
         Qt.exit(23); return
       }
+      var host = findObject(panel, "huePanel")
+      var partyToggle = findObject(panel, "partyMode-room")
+      var screenMode = findObject(panel, "screenSync-room")
+      if (!host || host.width < 550 || host.height > 680 || !partyToggle || !screenMode
+          || partyToggle.y !== screenMode.y || partyToggle.x >= screenMode.x) { Qt.exit(32); return }
+      var screenLabel = findLabel(screenMode, "Screen Sync (BETA)")
+      if (!screenLabel || screenLabel.truncated) { Qt.exit(42); return }
+      var lightToggle = findObject(panel, "individualLightsToggle-room")
+      if (!lightToggle || lightToggle.expanded || findObject(panel, "individualLight-room-1")) { Qt.exit(33); return }
+      lightToggle.clicked()
+      var lightGrid = findObject(panel, "individualLights-room")
+      if (!lightGrid.visible || lightGrid.columns !== 2 || !findObject(panel, "individualLight-room-1")) { Qt.exit(34); return }
+      lightToggle.clicked()
+      if (lightGrid.visible || findObject(panel, "individualLight-room-1")) { Qt.exit(35); return }
+      var musicSettings = findObject(panel, "musicSettingsToggle-room")
+      if (!musicSettings || musicSettings.expanded || findObject(panel, "musicOption-idle")) { Qt.exit(36); return }
+      musicSettings.clicked()
       var arrange = findButton(panel, "Arrange party light order")
       if (!arrange || !arrange.focusable) { Qt.exit(2); return }
       arrange.clicked()
@@ -144,6 +170,10 @@ ShellRoot {
       if (!later || !later.focusable) { Qt.exit(3); return }
       later.clicked()
       if (panel.partyOrder.room.join(",") !== "2,1") { Qt.exit(4); return }
+      var musicSettings = findObject(panel, "musicSettingsToggle-room")
+      musicSettings.clicked()
+      if (findObject(panel, "musicOption-idle") || !findObject(panel, "screenSync-room").visible) { Qt.exit(37); return }
+      panel.assembleRooms()
     }
   }
   Timer {
@@ -169,6 +199,11 @@ ShellRoot {
         mapLoader.item.selectedId = "1"
         var height = findObject(panel, "screenAxis-z")
         if (!height || height.value !== 0.5) { Qt.exit(31); return }
+        var surface = findObject(panel, "screenMapSurface")
+        var details = findObject(panel, "screenMapDetails")
+        if (!surface || !details || details.x <= surface.x || details.y !== surface.y || height.width < 60) {
+          Qt.exit(38); return
+        }
         height.moved(0.3)
         var deskMarker = findObject(panel, "screenMarker-1")
         var shelfMarker = findObject(panel, "screenMarker-2")
@@ -182,20 +217,33 @@ ShellRoot {
                         shelfMarker.position.x, shelfMarker.position.y)
           Qt.exit(30); return
         }
-        panel.close()
+        findObject(panel, "huePanel").widthCap = 400
       } else if (phase === 3) {
+        var narrowSurface = findObject(panel, "screenMapSurface")
+        var narrowDetails = findObject(panel, "screenMapDetails")
+        var narrowParty = findObject(panel, "partyMode-room")
+        var narrowScreen = findObject(panel, "screenSync-room")
+        if (!narrowSurface || !narrowDetails || !narrowParty || !narrowScreen
+            || narrowDetails.y <= narrowSurface.y || narrowScreen.y <= narrowParty.y) { Qt.exit(39); return }
+        findObject(panel, "huePanel").widthCap = 0
+        panel.close()
+      } else if (phase === 4) {
         if (loader.item) { Qt.exit(16); return }
         panel.open()
-      } else if (phase === 4) {
-        if (!loader.item || panel.sceneQueries.room !== "Golden") { Qt.exit(17); return }
-        panel.expandedRooms = ({})
       } else if (phase === 5) {
+        if (!loader.item || panel.sceneQueries.room !== "Golden") { Qt.exit(17); return }
+        var mapButton = findObject(panel, "screenMapToggle-room")
+        if (!mapButton.expanded || !findObject(panel, "screenMap-room").item) { Qt.exit(40); return }
+        mapButton.clicked()
+        if (findObject(panel, "screenMap-room").item) { Qt.exit(41); return }
+        panel.expandedRooms = ({})
+      } else if (phase === 6) {
         if (loader.item) { Qt.exit(18); return }
         panel.expandedRooms = ({room:true})
-      } else if (phase === 6) {
+      } else if (phase === 7) {
         if (!loader.item) { Qt.exit(19); return }
         panel.expandedSceneMenus = ({})
-      } else if (phase === 7) {
+      } else if (phase === 8) {
         if (loader.item || panel.themeHookPresent) { Qt.exit(20); return }
         var setup = findButton(panel, "Set up Theme Sync")
         if (!setup) { Qt.exit(21); return }

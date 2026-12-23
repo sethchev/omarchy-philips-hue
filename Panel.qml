@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -42,6 +43,7 @@ Panel {
   property string actionError: ""
   property var pickerOpenById: ({})
   property var expandedRooms: ({})
+  property var expandedRoomSections: ({})
   property var expandedSceneMenus: ({})
   property var sceneQueries: ({})
   property var scenePages: ({})
@@ -600,6 +602,19 @@ Panel {
     root.expandedRooms = map
   }
 
+  function roomSectionExpanded(roomId, section) {
+    var sections = root.expandedRoomSections[roomId] || {}
+    return sections[section] === true
+  }
+
+  function toggleRoomSection(roomId, section) {
+    var rooms = root.lightClone(root.expandedRoomSections, {})
+    var sections = root.lightClone(rooms[roomId] || {}, {})
+    sections[section] = sections[section] !== true
+    rooms[roomId] = sections
+    root.expandedRoomSections = rooms
+  }
+
   function roomScenesExpanded(roomId) {
     return root.expandedSceneMenus[roomId] === true
   }
@@ -1027,14 +1042,15 @@ Panel {
 
   KeyboardPanel {
     id: panel
+    objectName: "huePanel"
     anchorItem: root.anchorItem
     owner: root.barIdentity
     bar: root.bar
     open: root.opened
     centerOnBar: false
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentWidth: panel.fittedContentWidth(Style.space(730))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(680))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -1044,16 +1060,18 @@ Panel {
 
       Flickable {
         id: scroll
+        objectName: "huePanelScroll"
         anchors.fill: parent
         contentWidth: width
         contentHeight: column.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
+        Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
 
         Column {
           id: column
-          width: scroll.width
+          width: Math.max(0, scroll.width - Style.space(12))
           spacing: Style.space(6)
 
           Row {
@@ -1100,6 +1118,17 @@ Panel {
             height: Style.spacing.hairline
             color: root.bar.foreground
             opacity: 0.12
+          }
+
+          component RoomDisclosure: Button {
+            property bool expanded: false
+            focusable: true
+            bordered: true
+            leftAlign: true
+            fontFamily: root.bar.fontFamily
+            iconText: "▸"
+            iconRotation: expanded ? 90 : 0
+            Accessible.description: expanded ? "Expanded" : "Collapsed"
           }
 
           component InstallThemeHook: Button {
@@ -1277,6 +1306,8 @@ Panel {
                 id: roomColumn
                 required property var modelData
                 readonly property bool lightsOpen: root.roomExpanded(modelData.id)
+                readonly property int colorLights: HueApi.roomColorLightCount(modelData)
+                readonly property bool entertainmentPaired: root.config !== null && root.config.entertainmentPaired === true
                 width: parent.width
                 spacing: Style.space(2)
 
@@ -1364,6 +1395,12 @@ Panel {
                     border.color: roomColumn.lightsOpen
                       ? Commons.Color.accent
                       : Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.28)
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: (roomColumn.lightsOpen ? "Collapse " : "Expand ") + roomColumn.modelData.name
+                    Keys.onReturnPressed: root.toggleRoomExpanded(roomColumn.modelData.id)
+                    Keys.onEnterPressed: root.toggleRoomExpanded(roomColumn.modelData.id)
+                    Keys.onSpacePressed: root.toggleRoomExpanded(roomColumn.modelData.id)
 
                     Text {
                       anchors.centerIn: parent
@@ -1464,124 +1501,170 @@ Panel {
                   }
                 }
 
-                InlineToggle {
-                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0
+                Grid {
+                  id: roomModes
+                  visible: roomColumn.lightsOpen && roomColumn.colorLights > 0
                   width: parent.width
-                  label: "Party Mode"
-                  description: "Theme colors flow between lights every 1.5 seconds"
-                  checked: root.partyOn(roomColumn.modelData.id)
-                  foreground: root.bar.foreground
-                  accent: Commons.Color.accent
-                  fontFamily: root.bar.fontFamily
-                  onClicked: root.toggleParty(roomColumn.modelData.id)
-                }
+                  spacing: Style.space(4)
+                  columns: roomColumn.entertainmentPaired && width >= Style.space(550) ? 3 : 1
+                  readonly property real cellWidth: (width - (columns - 1) * spacing) / columns
 
-                InlineToggle {
-                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0 && root.config !== null && root.config.entertainmentPaired === true
-                  width: parent.width
-                  label: "Music Sync (BETA)"
-                  description: "Testing: low between beats; rising to the peak on each tracked beat"
-                  checked: root.musicOn(roomColumn.modelData.id)
-                  foreground: root.bar.foreground
-                  accent: Commons.Color.accent
-                  fontFamily: root.bar.fontFamily
-                  onClicked: root.toggleMusic(roomColumn.modelData.id)
-                }
-
-                Text {
-                  objectName: "musicTracking-" + roomColumn.modelData.id
-                  visible: roomColumn.lightsOpen && root.musicOn(roomColumn.modelData.id)
-                  width: parent.width - Style.space(24)
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  text: {
-                    var track = root.musicTracking[roomColumn.modelData.id] || {}
-                    if (track.locked) return "Rhythm locked · " + Math.round(track.bpm) + " BPM · confidence " + (track.confidence >= 0.5 ? "high" : "fair")
-                    return "Listening for rhythm…" + (track.bpm > 0 ? " · " + Math.round(track.bpm) + " BPM candidate" : "")
+                  InlineToggle {
+                    objectName: "partyMode-" + roomColumn.modelData.id
+                    width: roomModes.cellWidth
+                    titleSize: Style.font.body
+                    wrapLabel: true
+                    label: "Party Mode"
+                    Accessible.name: label
+                    Accessible.description: "Animate theme colors across the room"
+                    checked: root.partyOn(roomColumn.modelData.id)
+                    foreground: root.bar.foreground
+                    accent: Commons.Color.accent
+                    fontFamily: root.bar.fontFamily
+                    onClicked: root.toggleParty(roomColumn.modelData.id)
                   }
-                  textFormat: Text.PlainText
-                  wrapMode: Text.WordWrap
-                  color: root.bar.foreground
-                  font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.caption
-                }
 
-                Text {
-                  objectName: "musicBeatCount-" + roomColumn.modelData.id
-                  visible: roomColumn.lightsOpen && root.musicOn(roomColumn.modelData.id)
-                  width: parent.width - Style.space(24)
-                  anchors.horizontalCenter: parent.horizontalCenter
-                  text: "Tracked beats: " + (root.musicBeats[roomColumn.modelData.id] || 0)
-                  textFormat: Text.PlainText
-                  color: root.bar.foreground
-                  font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.caption
+                  InlineToggle {
+                    objectName: "musicSync-" + roomColumn.modelData.id
+                    visible: roomColumn.entertainmentPaired
+                    width: roomModes.cellWidth
+                    titleSize: Style.font.body
+                    wrapLabel: true
+                    label: "Music Sync (BETA)"
+                    Accessible.name: label
+                    Accessible.description: "Pulse the lights to the beat"
+                    checked: root.musicOn(roomColumn.modelData.id)
+                    foreground: root.bar.foreground
+                    accent: Commons.Color.accent
+                    fontFamily: root.bar.fontFamily
+                    onClicked: root.toggleMusic(roomColumn.modelData.id)
+                  }
+
+                  InlineToggle {
+                    objectName: "screenSync-" + roomColumn.modelData.id
+                    visible: roomColumn.entertainmentPaired
+                    width: roomModes.cellWidth
+                    titleSize: Style.font.body
+                    wrapLabel: true
+                    label: "Screen Sync (BETA)"
+                    Accessible.name: label
+                    Accessible.description: "Mirror the screen's colors onto this room's lights"
+                    checked: root.screenOn(roomColumn.modelData.id)
+                    foreground: root.bar.foreground
+                    accent: Commons.Color.accent
+                    fontFamily: root.bar.fontFamily
+                    onClicked: root.toggleScreen(roomColumn.modelData.id)
+                  }
                 }
 
                 Button {
-                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0 && root.config !== null && !root.config.entertainmentPaired
+                  visible: roomColumn.lightsOpen && roomColumn.colorLights > 0 && root.config !== null && !roomColumn.entertainmentPaired
                   width: parent.width
                   text: "Pair Hue Entertainment"
                   focusable: true
                   onClicked: Quickshell.execDetached(["omarchy-launch-terminal", "python3", "-B", Qt.resolvedUrl("hue_entertainment.py").toString().replace("file://", ""), "pair"])
                 }
 
-                Repeater {
-                  model: roomColumn.lightsOpen && root.musicOn(roomColumn.modelData.id) ? ["idle", "peak", "pace", "sensitivity", "timing"] : []
-                  Row {
-                    required property string modelData
-                    width: parent.width - Style.space(24)
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: Style.space(8)
+                Column {
+                  visible: roomColumn.lightsOpen && root.musicOn(roomColumn.modelData.id)
+                  width: parent.width
+                  spacing: Style.space(2)
+
+                  RoomDisclosure {
+                    id: musicSettings
+                    objectName: "musicSettingsToggle-" + roomColumn.modelData.id
+                    width: parent.width
+                    text: "Music Sync settings"
+                    expanded: root.roomSectionExpanded(roomColumn.modelData.id, "music")
+                    onClicked: root.toggleRoomSection(roomColumn.modelData.id, "music")
+                  }
+
+                  Column {
+                    visible: musicSettings.expanded
+                    width: parent.width
+                    spacing: Style.space(2)
+
                     Text {
-                      width: Style.space(106)
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: ({idle: "Between beats", peak: "On beat", pace: "Pulse pace", sensitivity: "Sensitivity", timing: "Timing offset"})[parent.modelData]
+                      objectName: "musicTracking-" + roomColumn.modelData.id
+                      width: parent.width - Style.space(24)
+                      anchors.horizontalCenter: parent.horizontalCenter
+                      text: {
+                        var track = root.musicTracking[roomColumn.modelData.id] || {}
+                        if (track.locked) return "Rhythm locked · " + Math.round(track.bpm) + " BPM · confidence " + (track.confidence >= 0.5 ? "high" : "fair")
+                        return "Listening for rhythm…" + (track.bpm > 0 ? " · " + Math.round(track.bpm) + " BPM candidate" : "")
+                      }
+                      textFormat: Text.PlainText
+                      wrapMode: Text.WordWrap
+                      color: root.bar.foreground
+                      font.family: root.bar.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+
+                    Text {
+                      objectName: "musicBeatCount-" + roomColumn.modelData.id
+                      width: parent.width - Style.space(24)
+                      anchors.horizontalCenter: parent.horizontalCenter
+                      text: "Tracked beats: " + (root.musicBeats[roomColumn.modelData.id] || 0)
                       textFormat: Text.PlainText
                       color: root.bar.foreground
                       font.family: root.bar.fontFamily
                       font.pixelSize: Style.font.caption
                     }
-                    PanelSlider {
-                      objectName: "musicOption-" + parent.modelData
-                      width: parent.width - x - musicOptionValue.width - parent.spacing
-                      bar: root.bar
-                      minimum: parent.modelData === "timing" ? -0.3 : ((parent.modelData === "idle" || parent.modelData === "peak") ? 0 : 0.25)
-                      maximum: parent.modelData === "timing" ? 0.3 : ((parent.modelData === "idle" || parent.modelData === "peak") ? 1 : 2)
-                      step: parent.modelData === "timing" ? 0.01 : 0.05
-                      value: root.musicOption(roomColumn.modelData.id, parent.modelData)
-                      onMoved: function(value) { root.setMusicOption(roomColumn.modelData.id, parent.modelData, value) }
-                      onReleased: function(value) { root.setMusicOption(roomColumn.modelData.id, parent.modelData, value) }
-                    }
-                    Text {
-                      id: musicOptionValue
-                      objectName: "musicOptionValue-" + parent.modelData
-                      width: Style.space(58)
-                      anchors.verticalCenter: parent.verticalCenter
-                      horizontalAlignment: Text.AlignRight
-                      text: parent.modelData === "timing"
-                        ? Math.round(root.musicOption(roomColumn.modelData.id, parent.modelData) * 1000) + " ms"
-                        : parent.modelData === "pace"
-                        ? root.musicOption(roomColumn.modelData.id, parent.modelData).toFixed(2) + "×"
-                        : Math.round(root.musicOption(roomColumn.modelData.id, parent.modelData) * 100) + "%"
-                      textFormat: Text.PlainText
-                      color: root.bar.foreground
-                      font.family: root.bar.fontFamily
-                      font.pixelSize: Style.font.caption
+
+                    Grid {
+                      id: musicSettingsGrid
+                      width: parent.width - Style.space(24)
+                      anchors.horizontalCenter: parent.horizontalCenter
+                      spacing: Style.space(4)
+                      columns: width >= Style.space(520) ? 2 : 1
+                      readonly property real cellWidth: (width - (columns - 1) * spacing) / columns
+
+                      Repeater {
+                        model: roomColumn.lightsOpen && musicSettings.expanded && root.musicOn(roomColumn.modelData.id) ? ["idle", "peak", "pace", "sensitivity", "timing"] : []
+                        Row {
+                          required property string modelData
+                          width: musicSettingsGrid.cellWidth
+                          spacing: Style.space(8)
+                          Text {
+                            width: Style.space(106)
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: ({idle: "Between beats", peak: "On beat", pace: "Pulse pace", sensitivity: "Sensitivity", timing: "Timing offset"})[parent.modelData]
+                            textFormat: Text.PlainText
+                            color: root.bar.foreground
+                            font.family: root.bar.fontFamily
+                            font.pixelSize: Style.font.caption
+                          }
+                          PanelSlider {
+                            objectName: "musicOption-" + parent.modelData
+                            width: parent.width - x - musicOptionValue.width - parent.spacing
+                            bar: root.bar
+                            minimum: parent.modelData === "timing" ? -0.3 : ((parent.modelData === "idle" || parent.modelData === "peak") ? 0 : 0.25)
+                            maximum: parent.modelData === "timing" ? 0.3 : ((parent.modelData === "idle" || parent.modelData === "peak") ? 1 : 2)
+                            step: parent.modelData === "timing" ? 0.01 : 0.05
+                            value: root.musicOption(roomColumn.modelData.id, parent.modelData)
+                            onMoved: function(value) { root.setMusicOption(roomColumn.modelData.id, parent.modelData, value) }
+                            onReleased: function(value) { root.setMusicOption(roomColumn.modelData.id, parent.modelData, value) }
+                          }
+                          Text {
+                            id: musicOptionValue
+                            objectName: "musicOptionValue-" + parent.modelData
+                            width: Style.space(58)
+                            anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignRight
+                            text: parent.modelData === "timing"
+                              ? Math.round(root.musicOption(roomColumn.modelData.id, parent.modelData) * 1000) + " ms"
+                              : parent.modelData === "pace"
+                              ? root.musicOption(roomColumn.modelData.id, parent.modelData).toFixed(2) + "×"
+                              : Math.round(root.musicOption(roomColumn.modelData.id, parent.modelData) * 100) + "%"
+                            textFormat: Text.PlainText
+                            color: root.bar.foreground
+                            font.family: root.bar.fontFamily
+                            font.pixelSize: Style.font.caption
+                          }
+                        }
+                      }
                     }
                   }
-                }
-
-                InlineToggle {
-                  objectName: "screenSync-" + roomColumn.modelData.id
-                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0 && root.config !== null && root.config.entertainmentPaired === true
-                  width: parent.width
-                  label: "Screen Sync (BETA)"
-                  description: "Mirror the screen's colors onto this room's lights"
-                  checked: root.screenOn(roomColumn.modelData.id)
-                  foreground: root.bar.foreground
-                  accent: Commons.Color.accent
-                  fontFamily: root.bar.fontFamily
-                  onClicked: root.toggleScreen(roomColumn.modelData.id)
                 }
 
                 Repeater {
@@ -1627,20 +1710,20 @@ Panel {
                 }
 
                 Column {
-                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 0 && root.config !== null && root.config.entertainmentPaired === true
+                  visible: roomColumn.lightsOpen && roomColumn.colorLights > 0 && roomColumn.entertainmentPaired
                   width: parent.width
                   spacing: Style.space(2)
-                  property bool screenMapOpen: false
-                  Button {
+                  RoomDisclosure {
+                    id: screenMapToggle
                     objectName: "screenMapToggle-" + roomColumn.modelData.id
                     width: parent.width
-                    text: parent.screenMapOpen ? "Hide 3D room view" : "Arrange lights in 3D room"
-                    focusable: true
-                    onClicked: parent.screenMapOpen = !parent.screenMapOpen
+                    text: "Arrange lights in 3D room"
+                    expanded: root.roomSectionExpanded(roomColumn.modelData.id, "screenMap")
+                    onClicked: root.toggleRoomSection(roomColumn.modelData.id, "screenMap")
                   }
                   Loader {
                     objectName: "screenMap-" + roomColumn.modelData.id
-                    active: root.opened && roomColumn.lightsOpen && parent.screenMapOpen
+                    active: root.opened && screenMapToggle.visible && screenMapToggle.expanded
                     visible: active
                     width: parent.width
                     sourceComponent: ScreenMap {
@@ -1652,7 +1735,7 @@ Panel {
                 }
 
                 Text {
-                  visible: roomColumn.lightsOpen && root.partyError !== "" && HueApi.roomColorLightCount(roomColumn.modelData) > 0
+                  visible: roomColumn.lightsOpen && root.partyError !== "" && roomColumn.colorLights > 0
                   width: parent.width - Style.space(24)
                   anchors.horizontalCenter: parent.horizontalCenter
                   text: root.partyError
@@ -1664,18 +1747,18 @@ Panel {
                 }
 
                 Column {
-                  visible: roomColumn.lightsOpen && HueApi.roomColorLightCount(roomColumn.modelData) > 1
+                  visible: roomColumn.lightsOpen && roomColumn.colorLights > 1
                   width: parent.width
                   spacing: Style.space(2)
-                  property bool orderOpen: false
-                  Button {
+                  RoomDisclosure {
+                    id: orderToggle
                     width: parent.width
-                    text: parent.orderOpen ? "Hide party light order" : "Arrange party light order"
-                    focusable: true
-                    onClicked: parent.orderOpen = !parent.orderOpen
+                    text: "Arrange party light order"
+                    expanded: root.roomSectionExpanded(roomColumn.modelData.id, "partyOrder")
+                    onClicked: root.toggleRoomSection(roomColumn.modelData.id, "partyOrder")
                   }
                   Repeater {
-                    model: parent.orderOpen ? root.partyLights(roomColumn.modelData) : []
+                    model: orderToggle.visible && orderToggle.expanded ? root.partyLights(roomColumn.modelData) : []
                     Row {
                       required property var modelData
                       required property int index
@@ -1746,64 +1829,19 @@ Panel {
                   width: parent.width
                   spacing: Style.space(2)
 
-                  BorderSurface {
+                  RoomDisclosure {
                     id: roomScenesHeader
                     width: parent.width
-                    radius: Style.cornerRadius
-                    implicitHeight: Math.max(42, Style.font.body + Style.spacing.huge)
-                    readonly property bool menuOpen: root.roomScenesExpanded(roomColumn.modelData.id)
-                    readonly property bool hot: roomScenesMouse.containsMouse || activeFocus || menuOpen
-                    color: Style.controlFill(activeFocus, hot, root.bar.foreground, Commons.Color.accent)
-                    borderSpec: Border.controlSpec(activeFocus ? "focus" : (hot ? "hover-cursor" : "normal"), root.bar.foreground, Commons.Color.accent)
-
-                    activeFocusOnTab: true
-                    Keys.onReturnPressed: root.toggleRoomScenes(roomColumn.modelData.id)
-                    Keys.onEnterPressed: root.toggleRoomScenes(roomColumn.modelData.id)
-                    Keys.onSpacePressed: root.toggleRoomScenes(roomColumn.modelData.id)
-
-                    MouseArea {
-                      id: roomScenesMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: root.toggleRoomScenes(roomColumn.modelData.id)
-                    }
-
-                    Text {
-                      anchors.left: parent.left
-                      anchors.leftMargin: parent.borderLeft + Style.spacing.rowPaddingX
-                      anchors.right: sceneArrow.left
-                      anchors.rightMargin: Style.spacing.rowPaddingX
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: root.sceneStatus !== "" && root.sceneStatusRoomId === roomColumn.modelData.id
-                        ? root.sceneStatus : "Scenes"
-                      textFormat: Text.PlainText
-                      elide: Text.ElideRight
-                      color: root.bar.foreground
-                      font.family: root.bar.fontFamily
-                      font.pixelSize: Style.font.body
-                      font.bold: true
-                    }
-
-                    Text {
-                      id: sceneArrow
-                      anchors.right: parent.right
-                      anchors.rightMargin: parent.borderRight + Style.spacing.rowPaddingX
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: "\u25b8"
-                      color: roomScenesHeader.menuOpen ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.4)
-                      font.family: root.bar.fontFamily
-                      font.pixelSize: Style.font.body
-                      rotation: roomScenesHeader.menuOpen ? 90 : 0
-                      transformOrigin: Item.Center
-                      Behavior on rotation { NumberAnimation { duration: 120 } }
-                    }
+                    text: root.sceneStatus !== "" && root.sceneStatusRoomId === roomColumn.modelData.id
+                      ? root.sceneStatus : "Scenes"
+                    expanded: root.roomScenesExpanded(roomColumn.modelData.id)
+                    onClicked: root.toggleRoomScenes(roomColumn.modelData.id)
                   }
 
                   Loader {
                     objectName: "sceneBrowser-" + roomColumn.modelData.id
                     // The retained panel must not retain native text inputs.
-                    active: root.opened && roomColumn.lightsOpen && roomScenesHeader.menuOpen
+                    active: root.opened && roomColumn.lightsOpen && roomScenesHeader.expanded
                     visible: active
                     width: parent.width
                     sourceComponent: SceneBrowser {
@@ -1814,17 +1852,43 @@ Panel {
                   }
                 }
 
-                Repeater {
-                  model: roomColumn.lightsOpen ? roomColumn.modelData.lights : []
+                Column {
+                  visible: roomColumn.lightsOpen
+                  width: parent.width
+                  spacing: Style.space(2)
 
-                  LightControls {
-                    required property var modelData
-                    light: modelData
-                    controller: root
-                    bar: root.bar
-                    themeSynced: root.roomSyncOn(roomColumn.modelData.id) || root.partyLightIds.indexOf(modelData.id) >= 0
-                    pickerOpen: root.pickerOpenById[modelData.id] === true
+                  RoomDisclosure {
+                    id: individualLights
+                    objectName: "individualLightsToggle-" + roomColumn.modelData.id
                     width: parent.width
+                    text: "Individual lights (" + roomColumn.modelData.lightCount + ")"
+                    expanded: root.roomSectionExpanded(roomColumn.modelData.id, "individualLights")
+                    onClicked: root.toggleRoomSection(roomColumn.modelData.id, "individualLights")
+                  }
+
+                  Grid {
+                    id: lightGrid
+                    objectName: "individualLights-" + roomColumn.modelData.id
+                    visible: individualLights.expanded
+                    width: parent.width
+                    spacing: Style.space(4)
+                    columns: width >= Style.space(520) && roomColumn.modelData.lightCount > 1 ? 2 : 1
+                    readonly property real cellWidth: (width - (columns - 1) * spacing) / columns
+
+                    Repeater {
+                      model: individualLights.visible && individualLights.expanded ? roomColumn.modelData.lights : []
+
+                      LightControls {
+                        objectName: "individualLight-" + roomColumn.modelData.id + "-" + modelData.id
+                        required property var modelData
+                        light: modelData
+                        controller: root
+                        bar: root.bar
+                        themeSynced: root.roomSyncOn(roomColumn.modelData.id) || root.partyLightIds.indexOf(modelData.id) >= 0
+                        pickerOpen: root.pickerOpenById[modelData.id] === true
+                        width: lightGrid.cellWidth
+                      }
+                    }
                   }
                 }
               }
@@ -1957,21 +2021,21 @@ Panel {
           }
 
           Column {
+            id: otherLights
             visible: root.config !== null && root.orphanLights.length > 0
             width: parent.width
             spacing: Style.space(2)
+            property bool expanded: false
 
-            Text {
-              text: "Other lights"
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.caption
-              font.letterSpacing: 1
-              font.bold: true
+            RoomDisclosure {
+              width: parent.width
+              text: "Other lights (" + root.orphanLights.length + ")"
+              expanded: otherLights.expanded
+              onClicked: otherLights.expanded = !otherLights.expanded
             }
 
             Repeater {
-              model: root.orphanLights
+              model: otherLights.expanded ? root.orphanLights : []
 
               LightControls {
                 required property var modelData
