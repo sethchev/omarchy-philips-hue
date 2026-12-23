@@ -19,6 +19,7 @@ Omarchy / Quickshell bar widget for controlling Philips Hue lights over the brid
 - Every room and light row is tinted with the bulb's current color
   (hue/sat, color temperature, or XY as reported by the bridge)
 - Per-room brightness slider for dimming or brightening every light in a room together
+- Collapsible **Individual lights** controls for each room
 - Per-light brightness slider
 - Per-light color temperature slider (warm ⇄ cool white)
 - Per-light color wheel picker (hue + saturation) and color temperature slider;
@@ -88,6 +89,16 @@ python3 ~/.config/omarchy/plugins/omarchy-philips-hue/hue-api.py migrate-api v2
 Existing credential files without an `apiVersion` remain on v1 until this is
 run. To switch back, use the same command with `v1`. Re-pairing is only needed
 if the key was revoked or the bridge was reset or replaced.
+
+## Using the Hue panel
+
+Click the arrow beside a room to expand its controls. The room's power switch
+stays in the header. On wider displays, the Party Mode, Music Sync, and Screen
+Sync switches share one row. Open **Individual lights** for per-bulb controls,
+or **Other lights** for bulbs outside rooms. These lists start collapsed.
+**Scenes**, **Arrange party light order**, and **Arrange lights in 3D room**
+can be opened and closed independently. Scroll if the expanded controls exceed
+the panel's height.
 
 ## Party Mode
 
@@ -176,9 +187,10 @@ predicted beat**, then fade down. These are absolute brightness targets,
 independent of the bulbs' brightness when Music Sync starts. Switched-off bulbs
 stay off. Original brightness is saved and restored when leaving Music Sync.
 
-The panel shows **Rhythm locked**, estimated BPM, confidence, and tracked beat
-count. Acquisition takes several seconds. If confidence, rhythmic evidence, or
-audio continuity is lost, the lights settle to the between-beat level.
+Expand **Music Sync settings** to see **Rhythm locked**, estimated BPM,
+confidence, and tracked beat count. Acquisition takes several seconds. If
+confidence, rhythmic evidence, or audio continuity is lost, the lights
+settle to the between-beat level.
 
 **Between beats** and **On beat** adjust the low and high brightness targets.
 **Pulse pace** adjusts the width of the rise/fall within each beat period. The
@@ -295,6 +307,7 @@ Open **Arrange lights in 3D room** in the room to place each light in a small
 it), and `z` is height (0 floor, 1 ceiling). Click a numbered marker or its
 name to select a light, drag it across the room, use the mouse wheel or
 up/down arrows for height, or use the three sliders for exact values.
+The map and sliders sit side by side on wider displays and stack on smaller ones.
 Left/right picks the screen column and height picks the screen row, so a lamp
 just left of the monitor follows the left edge and one far to the right
 follows the right edge. Depth blends the color toward the whole-screen average
