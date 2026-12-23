@@ -6,13 +6,14 @@ import hashlib
 import json
 import math
 import os
+import re
 import select
 import signal
 import socket
 import sys
-from pathlib import Path
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import hue_client as hue
 from hue_transport import DeadlineExceeded, operation_deadline
@@ -330,7 +331,7 @@ class Party:
             raise hue.HueError("No theme palette is available")
         slug = hue._read_text_limited(hue.STATE_HOME / "omarchy/current/theme.name").strip()
         anchor = str(settings.get("themes", {}).get(slug) or anchor).lstrip("#").lower()
-        if not hue.re.fullmatch(r"[0-9a-f]{6}", anchor):
+        if not re.fullmatch(r"[0-9a-f]{6}", anchor):
             raise hue.HueError("Theme color is invalid")
         palette = list(dict.fromkeys([anchor] + hue.build_scene_palette(anchor)))
         state = self.client.get_state()
@@ -367,6 +368,69 @@ class Party:
         self.publish()
         if failures:
             raise failures[0]
+
+
+def _dispatch_command(party: Party, operation, room: str) -> None:
+    if operation == "start":
+        with write_guard():
+            party.start(room)
+    elif operation == "stop":
+        # Publish release before theme_sync acquires the guard.
+        party.stop(room)
+    elif operation == "music-start":
+        with write_guard():
+            party.start_music(room)
+    elif operation == "music-stop":
+        party.stop_music(room)
+    elif operation == "screen-start":
+        with write_guard():
+            party.start_screen(room)
+    elif operation == "screen-stop":
+        party.stop_screen(room)
+    elif operation == "stop-music-target":
+        with write_guard():
+            party.stop_music_target(room)
+    elif operation == "stop-all":
+        with write_guard():
+            for room_id in list(party.sessions):
+                party.stop(room_id, restore=False)
+    elif operation == "stop-overlap":
+        with write_guard():
+            party.stop_overlapping(room)
+    else:
+        raise hue.HueError("Unknown party command")
+
+
+def _handle_client(party: Party, connection) -> bool:
+    """Read one JSON command, execute it, and reply. Returns True on success."""
+    connection.settimeout(1)
+    succeeded = False
+    try:
+        raw = bytearray()
+        while not raw.endswith(b"\n") and len(raw) <= 8192:
+            block = connection.recv(8192)
+            if not block:
+                break
+            raw.extend(block)
+        command = json.loads(raw)
+        operation, room = command.get("operation"), command.get("room", "")
+        if not isinstance(room, str) or not hue._SAFE_ID.fullmatch(room):
+            raise hue.HueError("Invalid party room")
+        with operation_deadline(15):
+            _dispatch_command(party, operation, room)
+        party.error = ""
+        party.publish()
+        response = {"ok": True}
+        succeeded = True
+    except (hue.HueError, DeadlineExceeded, ValueError, OSError, AttributeError) as error:
+        response = {"error": str(error), "code": getattr(error, "code", "request")}
+        party.error = str(error)
+        party.publish()
+    try:
+        connection.sendall(json.dumps(response).encode() + b"\n")
+    except OSError:
+        pass
+    return succeeded
 
 
 def serve():
@@ -410,65 +474,16 @@ def serve():
                         party.stop(room_id, restore=False)
                     party.client = hue.HueClient()
                     credentials = current_credentials
-                ready, _, _ = select.select([server, sys.stdin], [], [],
-                    max(0, next_frame - time.monotonic()) if party.sessions else 1)
+                ready, _, _ = select.select(
+                    [server, sys.stdin], [], [],
+                    max(0, next_frame - time.monotonic()) if party.sessions else 1,
+                )
                 if sys.stdin in ready and not os.read(sys.stdin.fileno(), 4096):
                     break
                 if server in ready:
                     with server.accept()[0] as connection:
-                        connection.settimeout(1)
-                        try:
-                            raw = bytearray()
-                            while not raw.endswith(b"\n") and len(raw) <= 8192:
-                                block = connection.recv(8192)
-                                if not block:
-                                    break
-                                raw.extend(block)
-                            command = json.loads(raw)
-                            operation, room = command.get("operation"), command.get("room", "")
-                            if not isinstance(room, str) or not hue._SAFE_ID.fullmatch(room):
-                                raise hue.HueError("Invalid party room")
-                            with operation_deadline(15):
-                                if operation == "start":
-                                    with write_guard():
-                                        party.start(room)
-                                elif operation == "stop":
-                                    # Publish release before theme_sync acquires the guard.
-                                    party.stop(room)
-                                elif operation == "music-start":
-                                    with write_guard():
-                                        party.start_music(room)
-                                elif operation == "music-stop":
-                                    party.stop_music(room)
-                                elif operation == "screen-start":
-                                    with write_guard():
-                                        party.start_screen(room)
-                                elif operation == "screen-stop":
-                                    party.stop_screen(room)
-                                elif operation == "stop-music-target":
-                                    with write_guard():
-                                        party.stop_music_target(room)
-                                elif operation == "stop-all":
-                                    with write_guard():
-                                        for room_id in list(party.sessions):
-                                            party.stop(room_id, restore=False)
-                                elif operation == "stop-overlap":
-                                    with write_guard():
-                                        party.stop_overlapping(room)
-                                else:
-                                    raise hue.HueError("Unknown party command")
-                            party.error = ""
-                            party.publish()
-                            response = {"ok": True}
+                        if _handle_client(party, connection):
                             next_frame, failures = time.monotonic(), 0
-                        except (hue.HueError, DeadlineExceeded, ValueError, OSError, AttributeError) as error:
-                            response = {"error": str(error), "code": getattr(error, "code", "request")}
-                            party.error = str(error)
-                            party.publish()
-                        try:
-                            connection.sendall(json.dumps(response).encode() + b"\n")
-                        except OSError:
-                            pass
                 if party.sessions and time.monotonic() >= next_frame:
                     started = time.monotonic()
                     try:

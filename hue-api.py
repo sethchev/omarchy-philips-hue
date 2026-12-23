@@ -6,22 +6,28 @@ process arguments.
 """
 
 import json
-import re
 import sys
-
-from hue_transport import DeadlineExceeded, operation_deadline
 
 from hue_client import (
     CONFIG_FILE,
     HueClient,
     HueError,
+    _SAFE_ID,
     migrate_api,
     read_theme_config,
     secure_log,
     theme_sync,
+    validate_music_options,
+    validate_party_order,
     validate_screen_options,
     write_json_secure,
 )
+from hue_transport import DeadlineExceeded, operation_deadline
+
+
+def _party_request(operation: str, room_id: str = "", *, optional: bool = False):
+    from hue_party import request
+    return request(operation, room_id, optional=optional)
 
 
 def _update_config(update):
@@ -43,11 +49,23 @@ def _config_map(key: str, raw: str):
     if not isinstance(settings, dict):
         raise HueError("Settings must be an object")
     for resource_id, enabled in settings.items():
-        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", str(resource_id)) or not isinstance(enabled, bool):
+        if not _SAFE_ID.fullmatch(str(resource_id)) or not isinstance(enabled, bool):
             raise HueError("Invalid room setting")
 
     def apply(config):
         config[key] = settings
+
+    _update_config(apply)
+
+
+def _write_room_setting(section: str, room: str, value, validator, error_message: str):
+    if not _SAFE_ID.fullmatch(room):
+        raise HueError(error_message)
+    validator(value)
+
+    def apply(config):
+        config.setdefault(section, {})[room] = value
+
     _update_config(apply)
 
 
@@ -57,44 +75,25 @@ def main(argv: list[str]) -> int:
     operation = argv[1]
 
     if operation == "party" and len(argv) == 4:
-        from hue_party import request
-        request(argv[2], argv[3])
+        _party_request(argv[2], argv[3])
         return 0
     if operation == "write-music-options" and len(argv) == 4:
-        room, options = argv[2], json.loads(argv[3])
-        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", room) or not isinstance(options, dict):
-            raise HueError("Invalid Music Sync options")
-        for key, value in options.items():
-            low, high = ((-0.3, 0.3) if key == "timing" else ((0.0, 1.0) if key in ("intensity", "idle", "peak") else (0.25, 2.0)))
-            if key not in ("intensity", "sensitivity", "pace", "timing", "idle", "peak") or isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
-                raise HueError("Invalid Music Sync option")
-        if options.get("idle", 0.10) > options.get("peak", 0.75):
-            raise HueError("Between-beat brightness must not exceed on-beat brightness")
-
-        def apply(config):
-            config.setdefault("musicOptions", {})[room] = options
-        _update_config(apply)
+        _write_room_setting(
+            "musicOptions", argv[2], json.loads(argv[3]),
+            validate_music_options, "Invalid Music Sync options",
+        )
         return 0
     if operation == "write-screen-options" and len(argv) == 4:
-        room, options = argv[2], json.loads(argv[3])
-        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", room) or not isinstance(options, dict):
-            raise HueError("Invalid Screen Sync options")
-        validate_screen_options(options)
-
-        def apply(config):
-            config.setdefault("screenOptions", {})[room] = options
-        _update_config(apply)
+        _write_room_setting(
+            "screenOptions", argv[2], json.loads(argv[3]),
+            validate_screen_options, "Invalid Screen Sync options",
+        )
         return 0
     if operation == "write-party-order" and len(argv) == 4:
-        room, ids = argv[2], json.loads(argv[3])
-        if not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", room) or not isinstance(ids, list) or len(ids) > 256 or any(
-            not isinstance(item, str) or not re.fullmatch(r"[0-9A-Za-z_-]{1,64}", item) for item in ids
-        ) or len(set(ids)) != len(ids):
-            raise HueError("Invalid party light order")
-
-        def apply(config):
-            config.setdefault("partyOrder", {})[room] = ids
-        _update_config(apply)
+        _write_room_setting(
+            "partyOrder", argv[2], json.loads(argv[3]),
+            validate_party_order, "Invalid party light order",
+        )
         return 0
     if operation == "write-theme-config" and len(argv) >= 3:
         _config_map("themeSync", argv[2])
@@ -121,16 +120,14 @@ def main(argv: list[str]) -> int:
     if operation == "get-scenes":
         print(json.dumps(client.get_scenes()))
     elif operation == "recall-scene" and len(argv) >= 4:
-        from hue_party import request
-        request("stop-overlap", argv[3], optional=True)
+        _party_request("stop-overlap", argv[3], optional=True)
         client.recall_scene(argv[2], argv[3])
     elif operation == "apply-scene" and len(argv) >= 3:
         room_id = argv[3] if len(argv) >= 4 else None
-        from hue_party import request
         if room_id:
-            request("stop-overlap", room_id, optional=True)
+            _party_request("stop-overlap", room_id, optional=True)
         else:
-            request("stop-all", "all", optional=True)
+            _party_request("stop-all", "all", optional=True)
         applied, total = client.apply_prebuilt_scene(argv[2], room_id)
         print("Applied scene to %d/%d room(s)." % (applied, total))
     elif operation == "get-state":
@@ -146,16 +143,13 @@ def main(argv: list[str]) -> int:
             if not isinstance(gamut, dict):
                 raise HueError("Light gamut must be an object")
             resource = {"gamut": gamut}
-        from hue_party import request
-        request("stop-music-target", argv[2], optional=True)
+        _party_request("stop-music-target", argv[2], optional=True)
         client.put_light(argv[2], json.loads(argv[3]), resource)
     elif operation == "put-group" and len(argv) >= 4:
-        from hue_party import request
-        request("stop-music-target", argv[2], optional=True)
+        _party_request("stop-music-target", argv[2], optional=True)
         client.put_group(argv[2], json.loads(argv[3]))
     elif operation == "put-all" and len(argv) >= 4:
-        from hue_party import request
-        request("stop-music-target", "all", optional=True)
+        _party_request("stop-music-target", "all", optional=True)
         client.put_all(json.loads(argv[2]), json.loads(argv[3]))
     elif operation == "verify":
         print(client.verify())

@@ -424,6 +424,26 @@ class HueClientTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())["apiVersion"], "v2")
             self.assertEqual(list(path.parent.glob("*.tmp")), [])
 
+    def test_secure_log_closes_open_descriptor_once_on_error(self):
+        close = os.close
+        closed = []
+
+        def close_and_record(fd):
+            close(fd)
+            closed.append(fd)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hue.log"
+            with (
+                mock.patch.object(hue_client, "LOG_FILE", path),
+                mock.patch.object(os, "fchmod", side_effect=OSError("fchmod failed")),
+                mock.patch.object(os, "close", side_effect=close_and_record) as close_mock,
+            ):
+                hue_client.secure_log("test message")
+
+        close_mock.assert_called_once()
+        self.assertEqual(closed, [close_mock.call_args.args[0]])
+
 
 if __name__ == "__main__":
     unittest.main()

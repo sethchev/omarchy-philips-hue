@@ -21,39 +21,40 @@ class BeatEstimate:
 
 class AubioTempo:
     """Typed bindings to the system library; no heuristic fallback detector."""
+
     def __init__(self, sample_rate=12000, hop_size=64, buffer_size=1024):
-        name = ctypes.util.find_library('aubio')
+        name = ctypes.util.find_library("aubio")
         if not name:
-            raise HueError('Music Sync needs aubio; install it with omarchy pkg add aubio')
+            raise HueError("Music Sync needs aubio; install it with omarchy pkg add aubio")
         self.api = C.CDLL(name)
         signatures = {
-            'new_aubio_tempo': (C.c_void_p, [C.c_char_p, C.c_uint, C.c_uint, C.c_uint]),
-            'del_aubio_tempo': (None, [C.c_void_p]),
-            'new_fvec': (C.c_void_p, [C.c_uint]),
-            'del_fvec': (None, [C.c_void_p]),
-            'fvec_get_data': (C.POINTER(C.c_float), [C.c_void_p]),
-            'aubio_tempo_do': (None, [C.c_void_p, C.c_void_p, C.c_void_p]),
-            'aubio_tempo_get_last_s': (C.c_float, [C.c_void_p]),
-            'aubio_tempo_get_last': (C.c_uint, [C.c_void_p]),
-            'aubio_tempo_get_bpm': (C.c_float, [C.c_void_p]),
-            'aubio_tempo_get_confidence': (C.c_float, [C.c_void_p]),
-            'aubio_tempo_set_threshold': (C.c_uint, [C.c_void_p, C.c_float]),
-            'aubio_tempo_set_silence': (C.c_uint, [C.c_void_p, C.c_float]),
+            "new_aubio_tempo": (C.c_void_p, [C.c_char_p, C.c_uint, C.c_uint, C.c_uint]),
+            "del_aubio_tempo": (None, [C.c_void_p]),
+            "new_fvec": (C.c_void_p, [C.c_uint]),
+            "del_fvec": (None, [C.c_void_p]),
+            "fvec_get_data": (C.POINTER(C.c_float), [C.c_void_p]),
+            "aubio_tempo_do": (None, [C.c_void_p, C.c_void_p, C.c_void_p]),
+            "aubio_tempo_get_last_s": (C.c_float, [C.c_void_p]),
+            "aubio_tempo_get_last": (C.c_uint, [C.c_void_p]),
+            "aubio_tempo_get_bpm": (C.c_float, [C.c_void_p]),
+            "aubio_tempo_get_confidence": (C.c_float, [C.c_void_p]),
+            "aubio_tempo_set_threshold": (C.c_uint, [C.c_void_p, C.c_float]),
+            "aubio_tempo_set_silence": (C.c_uint, [C.c_void_p, C.c_float]),
         }
-        for name, (result, arguments) in signatures.items():
-            function = getattr(self.api, name)
+        for symbol, (result, arguments) in signatures.items():
+            function = getattr(self.api, symbol)
             function.restype, function.argtypes = result, arguments
         self.sample_rate, self.hop_size, self.buffer_size = sample_rate, hop_size, buffer_size
         self.tempo = self.input = self.output = None
-        self.pending = array.array('f')
+        self.pending = array.array("f")
         self.samples = 0
         self.last_sensitivity = None
         self.last_beat_sample = 0
         try:
-            self.tempo = self.api.new_aubio_tempo(b'default', buffer_size, hop_size, sample_rate)
+            self.tempo = self.api.new_aubio_tempo(b"default", buffer_size, hop_size, sample_rate)
             self.input, self.output = self.api.new_fvec(hop_size), self.api.new_fvec(2)
             if not all((self.tempo, self.input, self.output)):
-                raise HueError('Could not initialize aubio beat tracking')
+                raise HueError("Could not initialize aubio beat tracking")
             self.input_data = self.api.fvec_get_data(self.input)
             self.output_data = self.api.fvec_get_data(self.output)
             self.api.aubio_tempo_set_silence(self.tempo, -55)
@@ -65,7 +66,9 @@ class AubioTempo:
         if sensitivity != self.last_sensitivity:
             self.api.aubio_tempo_set_threshold(self.tempo, max(0.05, min(0.9, 0.3 / sensitivity)))
             self.last_sensitivity = sensitivity
-        self.pending.extend(max(-1.0, min(1.0, value)) if math.isfinite(value) else 0 for value in samples)
+        self.pending.extend(
+            max(-1.0, min(1.0, value)) if math.isfinite(value) else 0 for value in samples
+        )
         events = []
         consumed = 0
         while len(self.pending) - consumed >= self.hop_size:
@@ -81,14 +84,20 @@ class AubioTempo:
             # audio block; use that rhythmic grid and gate silence separately.
             if beat_sample > self.last_beat_sample:
                 self.last_beat_sample = beat_sample
-                events.append(BeatEstimate(beat_sample / self.sample_rate,
+                events.append(BeatEstimate(
+                    beat_sample / self.sample_rate,
                     float(self.api.aubio_tempo_get_bpm(self.tempo)),
-                    float(self.api.aubio_tempo_get_confidence(self.tempo))))
+                    float(self.api.aubio_tempo_get_confidence(self.tempo)),
+                ))
         del self.pending[:consumed]
         return events
 
     def close(self):
-        for attribute, function in (('tempo', 'del_aubio_tempo'), ('input', 'del_fvec'), ('output', 'del_fvec')):
+        for attribute, function in (
+            ("tempo", "del_aubio_tempo"),
+            ("input", "del_fvec"),
+            ("output", "del_fvec"),
+        ):
             handle = getattr(self, attribute, None)
             if handle:
                 getattr(self.api, function)(handle)
@@ -97,6 +106,7 @@ class AubioTempo:
 
 class BeatTracker:
     """Map sample positions onto a monotonic clock and predict upcoming beats."""
+
     def __init__(self, sample_rate=12000, engine_factory=AubioTempo):
         self.sample_rate = sample_rate
         self.engine_factory = engine_factory
@@ -110,7 +120,7 @@ class BeatTracker:
         self.locked = False
         self.last_audio = -1e6
         self.beats = 0
-        self.energy_pending = array.array('f')
+        self.energy_pending = array.array("f")
         self.energy_history = deque(maxlen=100)
         self.rhythmic = False
 
@@ -124,7 +134,7 @@ class BeatTracker:
         self.confidence = self.bpm = 0.0
         self.locked = False
         self.last_audio = -1e6
-        self.energy_pending = array.array('f')
+        self.energy_pending = array.array("f")
         self.energy_history.clear()
         self.rhythmic = False
 
@@ -132,7 +142,9 @@ class BeatTracker:
         if not samples:
             self.refresh(now)
             return
-        samples = array.array('f', (max(-1.0, min(1.0, value)) if math.isfinite(value) else 0 for value in samples))
+        samples = array.array(
+            "f", (max(-1.0, min(1.0, value)) if math.isfinite(value) else 0 for value in samples)
+        )
         if self.origin is None:
             self.origin = now - len(samples) / self.sample_rate
         expected_end = self.origin + (self.received + len(samples)) / self.sample_rate
@@ -181,8 +193,8 @@ class BeatTracker:
             self.locked = max(abs(value - median) for value in periods) < median * 0.08
 
     def refresh(self, now):
-        if not self.rhythmic or now - self.last_audio > 0.5 or self.last_observed is None or \
-                now - self.last_observed > max(1.5, (self.period or 0.5) * 2.5):
+        if (not self.rhythmic or now - self.last_audio > 0.5 or self.last_observed is None or
+                now - self.last_observed > max(1.5, (self.period or 0.5) * 2.5)):
             self.locked = False
 
     def upcoming(self, after):

@@ -8,8 +8,8 @@ import contextlib
 import fcntl
 import functools
 import http.client
-import json
 import ipaddress
+import json
 import math
 import os
 import re
@@ -269,8 +269,12 @@ def _clip_to_gamut(point, gamut):
     def sign(p1, p2, p3):
         return (p1[0] - p3[0]) * (p2[1] - p3[1]) - (p2[0] - p3[0]) * (p1[1] - p3[1])
 
-    inside = not ((sign(point, red, green) < 0) or (sign(point, green, blue) < 0) or (sign(point, blue, red) < 0)) or not ((sign(point, red, green) > 0) or (sign(point, green, blue) > 0) or (sign(point, blue, red) > 0))
-    if inside:
+    d1 = sign(point, red, green)
+    d2 = sign(point, green, blue)
+    d3 = sign(point, blue, red)
+    has_neg = (d1 < 0) or (d2 < 0) or (d3 < 0)
+    has_pos = (d1 > 0) or (d2 > 0) or (d3 > 0)
+    if not (has_neg and has_pos):
         return point
 
     def closest(p, a, b):
@@ -921,13 +925,17 @@ def build_scene_palette(anchor: str) -> list[str]:
 def secure_log(message: str):
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     try:
-        fd = os.open(LOG_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        fd = os.open(
+            LOG_FILE,
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o600,
+        )
     except OSError:
         return
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return
-        with os.fdopen(fd, "a") as handle:
+        with os.fdopen(fd, "a", closefd=False) as handle:
             os.fchmod(handle.fileno(), 0o600)
             handle.write("[%s] %s\n" % (time.strftime("%F %T"), message))
     except OSError:
@@ -937,6 +945,35 @@ def secure_log(message: str):
             os.close(fd)
         except OSError:
             pass
+
+
+_MUSIC_OPTION_BOUNDS = {
+    "intensity": (0.0, 1.0),
+    "idle": (0.0, 1.0),
+    "peak": (0.0, 1.0),
+    "sensitivity": (0.25, 2.0),
+    "pace": (0.25, 2.0),
+    "timing": (-0.3, 0.3),
+}
+
+
+def validate_music_options(options):
+    if not isinstance(options, dict):
+        raise HueError("Invalid Music Sync options")
+    for key, value in options.items():
+        bounds = _MUSIC_OPTION_BOUNDS.get(key)
+        if (bounds is None or isinstance(value, bool) or
+                not isinstance(value, (int, float)) or not bounds[0] <= value <= bounds[1]):
+            raise HueError("Invalid Music Sync option")
+    if options.get("idle", 0.10) > options.get("peak", 0.75):
+        raise HueError("Between-beat brightness must not exceed on-beat brightness")
+
+
+def validate_party_order(ids):
+    if (not isinstance(ids, list) or len(ids) > _MAX_GROUP_MEMBERS or
+            any(not isinstance(item, str) or not _SAFE_ID.fullmatch(item) for item in ids) or
+            len(set(ids)) != len(ids)):
+        raise HueError("Invalid party light order")
 
 
 def validate_screen_options(options):
@@ -1001,12 +1038,7 @@ def read_theme_config() -> dict:
     for room, options in music_options.items():
         if not _SAFE_ID.fullmatch(str(room)) or not isinstance(options, dict):
             raise HueError("Invalid musicOptions settings")
-        for key, value in options.items():
-            low, high = ((-0.3, 0.3) if key == "timing" else ((0.0, 1.0) if key in ("intensity", "idle", "peak") else (0.25, 2.0)))
-            if key not in ("intensity", "sensitivity", "pace", "timing", "idle", "peak") or isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
-                raise HueError("Invalid Music Sync option")
-        if options.get("idle", 0.10) > options.get("peak", 0.75):
-            raise HueError("Between-beat brightness must not exceed on-beat brightness")
+        validate_music_options(options)
     screen_options = cfg.get("screenOptions", {})
     if not isinstance(screen_options, dict):
         raise HueError("Invalid screenOptions settings")
@@ -1015,12 +1047,15 @@ def read_theme_config() -> dict:
             raise HueError("Invalid screenOptions settings")
         validate_screen_options(options)
     order = cfg.get("partyOrder", {})
-    if not isinstance(order, dict) or any(
-        not _SAFE_ID.fullmatch(str(room)) or not isinstance(ids, list) or len(ids) > 256
-        or any(not isinstance(item, str) or not _SAFE_ID.fullmatch(item) for item in ids)
-        or len(set(ids)) != len(ids) for room, ids in order.items()
-    ):
+    if not isinstance(order, dict):
         raise HueError("Invalid partyOrder settings")
+    for room, ids in order.items():
+        if not _SAFE_ID.fullmatch(str(room)):
+            raise HueError("Invalid partyOrder settings")
+        try:
+            validate_party_order(ids)
+        except HueError:
+            raise HueError("Invalid partyOrder settings") from None
     return cfg
 
 

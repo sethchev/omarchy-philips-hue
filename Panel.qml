@@ -436,6 +436,27 @@ Panel {
     if (rejected) root.screenOptions = root.lightClone(root.savedScreenOptions, flushed)
   }
 
+  function pluginFile(name) {
+    return decodeURIComponent(Qt.resolvedUrl(name).toString().replace("file://", ""))
+  }
+
+  function resetPartyStatus(errorMessage) {
+    root.partyRooms = {}
+    root.partyLightIds = []
+    root.musicRooms = {}
+    root.screenRooms = {}
+    root.screenBridgePositions = {}
+    root.musicBeats = {}
+    root.musicTracking = {}
+    root.partyError = errorMessage || ""
+  }
+
+  function musicOptionRange(key) {
+    if (key === "timing") return { min: -0.3, max: 0.3 }
+    if (key === "idle" || key === "peak" || key === "intensity") return { min: 0, max: 1 }
+    return { min: 0.25, max: 2 }
+  }
+
   function musicOption(roomId, key) {
     var options = (root.musicOptions || {})[roomId] || {}
     var defaults = { idle: 0.10, peak: 0.75, intensity: 0.5, timing: 0, pace: 1, sensitivity: 1 }
@@ -445,9 +466,8 @@ Panel {
   function setMusicOption(roomId, key, value) {
     var options = JSON.parse(JSON.stringify(root.musicOptions || {}))
     if (!options[roomId]) options[roomId] = {}
-    var minimum = key === "timing" ? -0.3 : ((key === "idle" || key === "peak") ? 0 : 0.25)
-    var maximum = key === "timing" ? 0.3 : ((key === "idle" || key === "peak") ? 1 : 2)
-    options[roomId][key] = Math.round(Math.max(minimum, Math.min(maximum, value)) * 100) / 100
+    var range = root.musicOptionRange(key)
+    options[roomId][key] = Math.round(Math.max(range.min, Math.min(range.max, value)) * 100) / 100
     if (key === "idle") options[roomId].idle = Math.min(options[roomId].idle, root.musicOption(roomId, "peak"))
     if (key === "peak") options[roomId].peak = Math.max(options[roomId].peak, root.musicOption(roomId, "idle"))
     root.musicOptions = options
@@ -904,36 +924,33 @@ Panel {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
+      if (!partyProc.running) {
+        root.resetPartyStatus("")
+        return
+      }
       try {
         var status = JSON.parse(text())
-        root.partyRooms = partyProc.running ? status.rooms || {} : {}
-        root.partyLightIds = partyProc.running ? status.lights || [] : []
-        root.musicRooms = partyProc.running ? status.musicRooms || {} : {}
-        root.screenRooms = partyProc.running ? status.screenRooms || {} : {}
-        root.screenBridgePositions = partyProc.running ? status.screenBridgePositions || {} : {}
-        root.musicBeats = partyProc.running ? status.musicBeats || {} : {}
-        root.musicTracking = partyProc.running ? status.musicTracking || {} : {}
-        root.partyError = partyProc.running ? status.error || "" : ""
-      } catch (e) { root.partyRooms = {} }
+        root.partyRooms = status.rooms || {}
+        root.partyLightIds = status.lights || []
+        root.musicRooms = status.musicRooms || {}
+        root.screenRooms = status.screenRooms || {}
+        root.screenBridgePositions = status.screenBridgePositions || {}
+        root.musicBeats = status.musicBeats || {}
+        root.musicTracking = status.musicTracking || {}
+        root.partyError = status.error || ""
+      } catch (e) {
+        root.resetPartyStatus("")
+      }
     }
-    onLoadFailed: root.partyRooms = {}
+    onLoadFailed: root.resetPartyStatus("")
   }
 
   Process {
     id: partyProc
-    command: ["python3", "-B", Qt.resolvedUrl("hue_party.py").toString().replace("file://", "")]
+    command: ["python3", "-B", root.pluginFile("hue_party.py")]
     stdinEnabled: true
     running: root.config !== null
-    onExited: {
-      root.partyRooms = {}
-      root.partyLightIds = []
-      root.musicRooms = {}
-      root.screenRooms = {}
-      root.screenBridgePositions = {}
-      root.musicBeats = {}
-      root.musicTracking = {}
-      root.partyError = "Party Mode stopped; reconnecting…"
-    }
+    onExited: root.resetPartyStatus("Party Mode stopped; reconnecting…")
     stderr: StdioCollector { }
   }
 
@@ -1110,7 +1127,6 @@ Panel {
                 font.pixelSize: Style.font.caption
               }
             }
-
           }
 
           Rectangle {
@@ -1135,10 +1151,7 @@ Panel {
             visible: root.config !== null && root.themeSyncEnabled && !root.themeHookPresent
             text: "Set up Theme Sync"
             focusable: true
-            onClicked: {
-              var url = Qt.resolvedUrl("theme-sync/enable-theme-sync.sh").toString()
-              root.runAction(["bash", decodeURIComponent(url.replace("file://", ""))], { installHook: true })
-            }
+            onClicked: root.runAction(["bash", root.pluginFile("theme-sync/enable-theme-sync.sh")], { installHook: true })
           }
 
           InstallThemeHook { width: parent.width }
@@ -1196,10 +1209,7 @@ Panel {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
                 hoverEnabled: true
-                onClicked: {
-                  var pairPath = Qt.resolvedUrl("pair.sh").toString().replace("file://", "")
-                  Quickshell.execDetached(["omarchy-launch-terminal", "bash", pairPath])
-                }
+                onClicked: Quickshell.execDetached(["omarchy-launch-terminal", "bash", root.pluginFile("pair.sh")])
               }
             }
           }
@@ -1327,7 +1337,7 @@ Panel {
                   borderSpec: Border.controlSpec(
                     roomHeader.hot ? "hover-cursor" : "normal",
                     root.bar.foreground, Commons.Color.accent)
-                  Behavior on color { ColorAnimation { duration: 100 } }
+                  Behavior on color { ColorAnimation { duration: Style.duration(100) } }
 
                   activeFocusOnTab: true
                   Accessible.name: roomColumn.modelData.name + " lights toggle"
@@ -1409,7 +1419,7 @@ Panel {
                       font.family: root.bar.fontFamily
                       font.pixelSize: Style.font.caption
                       rotation: roomColumn.lightsOpen ? 90 : 0
-                      Behavior on rotation { NumberAnimation { duration: 120 } }
+                      Behavior on rotation { NumberAnimation { duration: Style.duration(120) } }
                     }
 
                     MouseArea {
@@ -1562,7 +1572,7 @@ Panel {
                   width: parent.width
                   text: "Pair Hue Entertainment"
                   focusable: true
-                  onClicked: Quickshell.execDetached(["omarchy-launch-terminal", "python3", "-B", Qt.resolvedUrl("hue_entertainment.py").toString().replace("file://", ""), "pair"])
+                  onClicked: Quickshell.execDetached(["omarchy-launch-terminal", "python3", "-B", root.pluginFile("hue_entertainment.py"), "pair"])
                 }
 
                 Column {
@@ -1638,8 +1648,8 @@ Panel {
                             objectName: "musicOption-" + parent.modelData
                             width: parent.width - x - musicOptionValue.width - parent.spacing
                             bar: root.bar
-                            minimum: parent.modelData === "timing" ? -0.3 : ((parent.modelData === "idle" || parent.modelData === "peak") ? 0 : 0.25)
-                            maximum: parent.modelData === "timing" ? 0.3 : ((parent.modelData === "idle" || parent.modelData === "peak") ? 1 : 2)
+                            minimum: root.musicOptionRange(parent.modelData).min
+                            maximum: root.musicOptionRange(parent.modelData).max
                             step: parent.modelData === "timing" ? 0.01 : 0.05
                             value: root.musicOption(roomColumn.modelData.id, parent.modelData)
                             onMoved: function(value) { root.setMusicOption(roomColumn.modelData.id, parent.modelData, value) }
@@ -1935,7 +1945,7 @@ Panel {
               font.pixelSize: Style.font.body
               rotation: emptyRoomsSection.expanded ? 90 : 0
               transformOrigin: Item.Center
-              Behavior on rotation { NumberAnimation { duration: 120 } }
+              Behavior on rotation { NumberAnimation { duration: Style.duration(120) } }
             }
 
             Column {

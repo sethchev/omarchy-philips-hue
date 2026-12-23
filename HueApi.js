@@ -40,7 +40,13 @@ function parseConfig(text) {
     if (bridgeId && !/^[0-9a-f]{16}$/.test(bridgeId)) return null
     var apiVersion = String(parsed.apiVersion || "v1").toLowerCase()
     if (apiVersion !== "v1" && apiVersion !== "v2") apiVersion = "v1"
-    return { bridgeIp: bridgeIp, username: username, bridgeId: bridgeId, apiVersion: apiVersion, entertainmentPaired: !!(parsed.entertainment && parsed.entertainment.username && parsed.entertainment.clientKey) }
+    return {
+      bridgeIp: bridgeIp,
+      username: username,
+      bridgeId: bridgeId,
+      apiVersion: apiVersion,
+      entertainmentPaired: !!(parsed.entertainment && parsed.entertainment.username && parsed.entertainment.clientKey)
+    }
   } catch (e) {
     return null
   }
@@ -256,9 +262,10 @@ function colorTempToRgb(kelvin, val) {
     g = 288.1221695283 * Math.pow(k - 60, -0.0755148492)
     b = 255
   }
-  return "#" + componentToHex(r / 255 * (val === undefined ? 1 : val)) +
-         componentToHex(g / 255 * (val === undefined ? 1 : val)) +
-         componentToHex(b / 255 * (val === undefined ? 1 : val))
+  var scale = val === undefined ? 1 : val
+  return "#" + componentToHex(r / 255 * scale) +
+         componentToHex(g / 255 * scale) +
+         componentToHex(b / 255 * scale)
 }
 
 function xyToRgb(x, y, Y) {
@@ -298,8 +305,8 @@ function lightColor(light) {
   }
   if (light.hasColor) return hsvToHex((Number(light.hue) / 65535) * 360, Number(light.sat) / 254, value)
   if (light.hasCt) return colorTempToRgb(1000000 / light.ct, value)
-  var neutral = value
-  return "#" + componentToHex(neutral) + componentToHex(neutral) + componentToHex(neutral)
+  var gray = componentToHex(value)
+  return "#" + gray + gray + gray
 }
 
 // Representative color for a room header: the first light that is on, or the
@@ -325,7 +332,6 @@ function roomColorLightCount(room) {
   return n
 }
 
-
 // Only adjacent pending scalar updates may replace each other. Toggles,
 // scenes, unrelated config writes, and other properties act as barriers.
 function actionReplaceKey(command) {
@@ -338,7 +344,6 @@ function actionReplaceKey(command) {
   if (keys !== "bri" && keys !== "ct" && keys !== "hue,sat") return ""
   return command[2] + ":" + command[3] + ":" + keys
 }
-
 
 function connectionDiagnostic(stderr, exitCode, invalidSnapshot) {
   var code = "connection"

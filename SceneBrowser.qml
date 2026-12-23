@@ -45,6 +45,7 @@ Column {
           visible: search.text === ""
           anchors.verticalCenter: parent.verticalCenter
           text: "Search scenes…"
+          textFormat: Text.PlainText
           color: Qt.darker(root.bar.foreground, 1.4)
           font: search.font
         }
@@ -112,6 +113,7 @@ Column {
     visible: root.choiceCount === 0
     width: parent.width
     text: "No matching scenes"
+    textFormat: Text.PlainText
     color: Qt.darker(root.bar.foreground, 1.4)
     font.family: root.bar.fontFamily
     font.pixelSize: Style.font.caption
@@ -142,6 +144,7 @@ Column {
       horizontalAlignment: Text.AlignHCenter
       text: (root.pageIndex * root.controller.scenePageSize + 1) + "–"
         + Math.min((root.pageIndex + 1) * root.controller.scenePageSize, root.choiceCount) + " / " + root.choiceCount
+      textFormat: Text.PlainText
       color: Qt.darker(root.bar.foreground, 1.4)
       font.family: root.bar.fontFamily
       font.pixelSize: Style.font.caption
