@@ -3,7 +3,7 @@
 Omarchy / Quickshell bar widget for controlling Philips Hue lights over the bridge's local HTTPS APIs (v1 and v2).
 
 <p align="center">
-  <img src="preview.png" alt="omarchy-philips-hue panel screenshot" width="360">
+  <img src="preview.png" alt="Hue panel with the Office room expanded, the 3D light layout open, and the party light order, scenes, and individual lights collapsed" width="730">
 </p>
 
 ## Features
@@ -14,7 +14,7 @@ Omarchy / Quickshell bar widget for controlling Philips Hue lights over the brid
 - Music Sync (BETA, in testing): bulbs pulse on the detected beat of whatever is playing, streamed
   over the Hue Entertainment API (requires a bridge that supports it — see below)
 - [Screen Sync (BETA)](#screen-sync-beta) mirrors desktop colors onto a room's lights over the Hue
-  Entertainment API. Use the draggable map to choose which part of the screen each light follows.
+  Entertainment API. Arrange the lights in a 3D room view to choose where each one samples color.
 - Compact per-room scene browser for saved bridge scenes and four built-in presets; six tiles per page, with search for longer lists
 - Every room and light row is tinted with the bulb's current color
   (hue/sat, color temperature, or XY as reported by the bridge)
@@ -93,12 +93,19 @@ if the key was revoked or the bridge was reset or replaced.
 ## Using the Hue panel
 
 Click the arrow beside a room to expand its controls. The room's power switch
-stays in the header. On wider displays, the Party Mode, Music Sync, and Screen
-Sync switches share one row. Open **Individual lights** for per-bulb controls,
-or **Other lights** for bulbs outside rooms. These lists start collapsed.
-**Scenes**, **Arrange party light order**, and **Arrange lights in 3D room**
-can be opened and closed independently. Scroll if the expanded controls exceed
-the panel's height.
+and favorite star stay in the header. On wider displays, **Party Mode**,
+**Music Sync (BETA)**, and **Screen Sync (BETA)** share one row after Hue
+Entertainment pairing.
+
+Open **Individual lights** for per-bulb controls. Rooms with multiple lights
+show those controls in two columns when there's enough space. Open **Other
+lights** for bulbs outside rooms. Both lists start collapsed.
+
+Expand **Scenes**, **Arrange party light order**, or **Arrange lights in 3D
+room** as needed. Each section opens and closes independently. The 3D room
+view and its position controls sit side by side on wider displays. Scroll
+within the panel when more controls are open than fit on screen. Panel
+animations follow Omarchy's animation setting.
 
 ## Party Mode
 
