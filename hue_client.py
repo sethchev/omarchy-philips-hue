@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from hue_transport import no_redirect_opener
+from hue_transport import DeadlineExceeded, no_redirect_opener, operation_deadline
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 CACERT = PLUGIN_DIR / "hue_bridge_cacert.pem"
@@ -401,8 +401,9 @@ class HueClient:
         return self._normalize_v2(self._v2_data())
 
     @_normalized_response
-    def _read_snapshot(self) -> dict:
+    def _read_snapshot(self, *, include_screen_layout=False) -> dict:
         """Fetch lights, groups and scenes without repeating resource reads."""
+        resources = None
         if self.api_version == "v1":
             state = self._get_v1_state()
             state["scenes"] = self._normalize_v1_scenes(
@@ -411,12 +412,35 @@ class HueClient:
             resources = self._v2_data()
             state = self._normalize_v2(resources)
             state["scenes"] = self._normalize_v2_scenes(resources)
+        if include_screen_layout and self.creds.get("entertainment"):
+            self._add_screen_layouts(state, resources)
         return state
+
+    def _add_screen_layouts(self, state, resources):
+        from hue_entertainment import entertainment_credentials
+        from hue_screen import bridge_room_layouts
+
+        try:
+            layout_state = state
+            if resources is None:
+                # Legacy control pairings still stream through the v2 Entertainment API.
+                credentials, _ = entertainment_credentials(self.creds)
+                with operation_deadline(2):
+                    resources = HueClient(credentials, api_version="v2")._v2_data()
+                layout_state = self._normalize_v2(resources)
+            layouts = bridge_room_layouts(resources, layout_state)
+        except (HueError, OSError, DeadlineExceeded):
+            return
+        for room_id, group in state["groups"].items():
+            if room_id in layouts:
+                group["screen_positions"] = {light_id: layouts[room_id][light_id]
+                                             for light_id in group.get("lights", [])
+                                             if light_id in layouts[room_id]}
 
     @_normalized_response
     def get_snapshot(self) -> dict:
         """Fetch a complete snapshot within the panel's model and wire budgets."""
-        state = self._read_snapshot()
+        state = self._read_snapshot(include_screen_layout=True)
         total_members = sum(len(group.get("lights", [])) for group in state["groups"].values())
         _check_limit(total_members, _MAX_TOTAL_MEMBERS, "total group membership")
         # Match the CLI's ASCII JSON encoding and stop once the wire budget

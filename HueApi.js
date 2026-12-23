@@ -109,6 +109,12 @@ function isValidSnapshotId(id) {
     !Object.prototype.hasOwnProperty.call(Object.prototype, id)
 }
 
+function isScreenPosition(position) {
+  return isObject(position) && ["x", "y", "z"].every(function(axis) {
+    return typeof position[axis] === "number" && position[axis] >= 0 && position[axis] <= 1
+  })
+}
+
 function parseSnapshot(text) {
   if (typeof text !== "string" || text.length > maxSnapshotSize) return null
   try {
@@ -137,6 +143,14 @@ function parseSnapshot(text) {
       totalMembers += group.lights.length
       if (totalMembers > maxTotalMembers) return null
       if (!group.lights.every(isValidSnapshotId)) return null
+      if (group.screen_positions !== undefined) {
+        if (!isObject(group.screen_positions) || Object.keys(group.screen_positions).length > group.lights.length) return null
+        var members = group.lights.map(String)
+        for (var lightId in group.screen_positions) {
+          if (!isValidSnapshotId(lightId) || members.indexOf(lightId) < 0 ||
+              !isScreenPosition(group.screen_positions[lightId])) return null
+        }
+      }
     }
     for (var sceneId in raw.scenes) {
       var scene = raw.scenes[sceneId]
@@ -168,7 +182,8 @@ function parseGroups(text) {
       type: type,
       on: !!(group.state && group.state.any_on),
       allOn: !!(group.state && group.state.all_on),
-      lightIds: Array.isArray(group.lights) ? group.lights.map(String) : []
+      lightIds: Array.isArray(group.lights) ? group.lights.map(String) : [],
+      screenPositions: group.screen_positions || {}
     })
   }
   groups.sort(function(a, b) { return a.name.localeCompare(b.name) })

@@ -22,7 +22,7 @@ COLOR_SLEW = 0.24
 SAMPLE_RATE = 12000
 
 
-def choose_area(resources, state, room_id):
+def choose_area(resources, state, room_id, *, allow_active=False):
     group = state['groups'].get(room_id)
     if not group:
         raise hue.HueError('Room is no longer available')
@@ -39,7 +39,7 @@ def choose_area(resources, state, room_id):
                    for channel in channels for member in channel.get('members', [])}
         # Streaming takes control of the entire area. Never claim other rooms.
         if members == devices and devices and None not in devices and 1 <= len(channels) <= 20:
-            if area.get('status') != 'inactive':
+            if not allow_active and area.get('status') != 'inactive':
                 raise hue.HueError('This Entertainment Area is already being used by another app')
             mapping = []
             for channel in channels:
@@ -168,22 +168,19 @@ class Analyzer:
 
 class ColorSmoother:
     """Bound actual streamed RGB changes, including theme and option changes."""
-    def __init__(self, colors, clock=time.monotonic, rate_limit=COLOR_SLEW,
-                 smooth_sec=0.08, max_elapsed=0.1):
+    def __init__(self, colors, clock=time.monotonic, rate_limit=COLOR_SLEW):
         self.colors = {channel: (red, green, blue) for channel, red, green, blue in colors}
         self.clock = clock
         self.updated = clock()
         self.rate_limit = rate_limit
-        self.smooth_sec = smooth_sec
-        self.max_elapsed = max_elapsed
 
     def render(self, targets, now=None):
         now = self.clock() if now is None else now
-        elapsed = max(0, min(self.max_elapsed, now - self.updated))
+        elapsed = max(0, min(0.1, now - self.updated))
         self.updated = now
         # The beat-clock envelope already eases each pulse. Keep this short;
         # its known delay is included in pulse scheduling above.
-        blend = 1 - math.exp(-elapsed / self.smooth_sec)
+        blend = 1 - math.exp(-elapsed / 0.08)
         # Bound every RGB frame. Pulse rendering uses a coordinated limit so
         # increasing depth also increases the visible dip instead of clipping it.
         limit = self.rate_limit * elapsed

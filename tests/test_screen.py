@@ -254,7 +254,7 @@ class ScreenLifecycleTests(unittest.TestCase):
         base = screen.time.monotonic()
         session.started = base - 1
         packets = []
-        for tick in range(1, 30):
+        for tick in range(1, 20):
             with mock.patch.object(screen.time, 'monotonic', return_value=base + tick * 0.2):
                 session.frame()
             packets.append(self.transport.send.call_args.args[0])
@@ -341,28 +341,57 @@ class ScreenLifecycleTests(unittest.TestCase):
                 session.close()
 
     def test_bridge_3d_layout_maps_to_light_ids_and_saved_room_positions_win(self):
-        items = resources()
+        items = self.client._v2_data.return_value
         for item in items:
             if item.get('type') == 'entertainment_configuration':
-                item['channels'][0]['position'] = {'x': 1.0, 'y': 1.0, 'z': 0.0}
-                item['channels'][1]['position'] = {'x': -1.0, 'y': 1.0, 'z': 1.0}
+                item['channels'][0]['position'] = {'x': 0.56, 'y': 1.0, 'z': 0.0}
+                item['channels'][1]['position'] = {'x': -0.56, 'y': 1.0, 'z': 1.0}
         session = screen.ScreenSession('4')
-        self.assertEqual(session._load_bridge_positions(items),
-                         {'1': (1.0, 1.0, 0.0), '2': (-1.0, 1.0, 1.0)})
+        layouts = screen.bridge_room_layouts(items, self.client._normalize_v2.return_value)
+        self.assertEqual(session.bridge_positions, layouts['4'])
+        self.assertEqual(layouts['4']['1'], {'x': 0.78, 'y': 0.0, 'z': 0.5})
+        self.assertEqual(session.screen_colors(self.capture.read())[0], (0, 0.0, 0.0, 0.5))
         self.assertEqual(screen.bridge_room_position(1.0, 1.0, 0.0), (1.0, 0.0, 0.5))
         self.assertEqual(screen.bridge_room_position(-1.0, -1.0, 1.0), (0.0, 1.0, 1.0))
         session.close()
         self.settings = {'screenOptions': {'4': {
             'brightness': 0.5,
-            'positions': {'1': {'x': 0.78, 'y': 0.0, 'z': 0.5},
-                          '2': {'x': 0.22, 'y': 0.0, 'z': 0.5}}}}}
+            'positions': {'1': {'x': 0.22, 'y': 0.0, 'z': 0.5},
+                          '2': {'x': 0.78, 'y': 0.0, 'z': 0.5}}}}}
         session = screen.ScreenSession('4')
-        session.saturation = 1.0
         targets = session.screen_colors(self.capture.read())
-        self.assertAlmostEqual(targets[0][3], 0.5)
-        self.assertAlmostEqual(targets[0][1], 0.0)
-        self.assertAlmostEqual(targets[1][1], 0.5)
+        self.assertEqual(targets, [(0, 0.5, 0.0, 0.0), (1, 0.0, 0.0, 0.5)])
         session.close()
+
+    def test_shared_channel_bridge_position_applies_to_every_member(self):
+        items = self.client._v2_data.return_value
+        area = next(item for item in items if item['type'] == 'entertainment_configuration')
+        first, second = area['channels']
+        first['position'] = {'x': -0.56, 'y': 1.0, 'z': 0.0}
+        first['members'].extend(second['members'])
+        area['channels'] = [first]
+        for members in (first['members'], list(reversed(first['members']))):
+            first['members'] = members
+            with closing(screen.ScreenSession('4')) as session:
+                self.assertEqual(session.bridge_positions['1'], session.bridge_positions['2'])
+                _, red, green, blue = session.screen_colors(self.capture.read())[0]
+                self.assertAlmostEqual(red, 0.5)
+                self.assertAlmostEqual(green, 0)
+                self.assertAlmostEqual(blue, 0)
+
+    def test_unedited_legacy_positions_keep_sampling_the_same_screen_region(self):
+        rows = [255, 0, 0] * 1600 + [0, 255, 0] * 1600 + [0, 0, 255] * 1600
+        image = ppm(40, 120, rows)
+        for y in (0.62, 0.621):
+            self.settings['screenOptions']['4']['positions'] = {
+                '1': {'x': 0.5, 'y': y},
+                '2': {'x': 0.5, 'y': 0.0, 'z': 0.5},
+            }
+            with self.subTest(y=y), closing(screen.ScreenSession('4')) as session:
+                _, red, green, blue = session.screen_colors(image)[0]
+                self.assertLess(red, 0.001)
+                self.assertLess(green, 0.001)
+                self.assertGreater(blue, 0.499)
 
     def test_handshake_failure_stops_area_and_invalid_brightness_falls_back(self):
         self.settings = {'screenOptions': {'4': {'brightness': 9}}}

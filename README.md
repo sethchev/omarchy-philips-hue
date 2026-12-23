@@ -300,11 +300,11 @@ just left of the monitor follows the left edge and one far to the right
 follows the right edge. Depth blends the color toward the whole-screen average
 so ceiling lamps behind the viewer keep the room harmonious. Positions are
 saved per room under `screenOptions` (`positions`: `{x, y, z}`) in
-`hue-theme.json`; legacy `{x, y}` map positions are converted automatically
-and the Hue app layout is never modified. Until a room has been customised,
-its lights use the bridge Entertainment Area positions when available, then
-fall back to an even left-to-right layout in the saved **party light order**
-(**Arrange party light order**).
+`hue-theme.json`. Saved 2D positions appear in the new editor and keep their
+original sampling until you move the light. The editor and stream share
+the same defaults for unplaced lights. They use the bridge's Entertainment
+Area positions when available and otherwise follow the saved **party light
+order** in a left-to-right layout. The Hue app layout is read-only.
 
 A Hue Entertainment channel sends one color to all its lights. If any light in
 a channel is switched off or unreachable when Screen Sync starts, Screen Sync

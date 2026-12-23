@@ -116,6 +116,40 @@ class HueClientTests(unittest.TestCase):
                 self.assertEqual(client.get_lights()["7"]["state"]["reachable"], reachable)
                 client._v2_data.assert_called_once_with()
 
+    def test_paired_snapshot_includes_screen_layout_for_both_control_apis(self):
+        service = {
+            "id": "55555555-5555-4555-8555-555555555555",
+            "type": "entertainment",
+            "owner": V2_RESOURCES[0]["owner"],
+        }
+        area = {
+            "id": "66666666-6666-4666-8666-666666666666",
+            "type": "entertainment_configuration",
+            "status": "active",
+            "channels": [{
+                "channel_id": 0,
+                "members": [{"service": {"rid": service["id"]}}],
+                "position": {"x": 0.5, "y": 0.5, "z": 0.0},
+            }],
+        }
+        v1 = {
+            "/lights": {"7": {"state": {"on": True, "hue": 0, "sat": 0}}},
+            "/groups": {"4": {"type": "Room", "lights": ["7"]}},
+            "/scenes": {},
+        }
+        for version in ("v1", "v2"):
+            credentials = self.creds(version)
+            credentials["entertainment"] = {"username": "b" * 40, "clientKey": "c" * 32,
+                                            "bridgeId": credentials["bridgeId"]}
+            client = hue_client.HueClient(credentials)
+            client._request = mock.Mock(side_effect=lambda _method, path: v1[path])
+            with self.subTest(version=version), mock.patch.object(
+                hue_client.HueClient, "_v2_data", return_value=V2_RESOURCES + [service, area],
+            ) as read:
+                group = client.get_snapshot()["groups"]["4"]
+                self.assertEqual(group["screen_positions"], {"7": {"x": 0.75, "y": 0.25, "z": 0.5}})
+                read.assert_called_once_with()
+
     def test_v1_snapshot_does_not_repeat_group_reads(self):
         client = hue_client.HueClient(self.creds("v1"))
         responses = {

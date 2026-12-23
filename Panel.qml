@@ -228,7 +228,8 @@ Panel {
         name: room.name,
         on: lights.length > 0 ? lights.some(function(light) { return light.on }) : room.on,
         lightCount: lights.length,
-        lights: lights
+        lights: lights,
+        screenPositions: room.screenPositions || {}
       })
     }
     var orphans = []
@@ -376,8 +377,9 @@ Panel {
     if (typeof saved.z === "number" && isFinite(saved.z)) {
       return { x: x, y: y, z: Math.max(0, Math.min(1, saved.z)) }
     }
-    if (y > 0.62) return { x: x, y: Math.round((y - 0.62) / 0.38 * 1000) / 1000, z: 0.5 }
-    return { x: x, y: 0, z: Math.round(Math.max(0, Math.min(1, 1 - (y - 0.18) / 0.44)) * 1000) / 1000 }
+    var depth = Math.max(0, (y - 0.62) / 0.38)
+    var height = Math.max(0, Math.min(1, 0.75 - (y - 0.18) / 0.44 * 0.5))
+    return { x: x, y: depth, z: height }
   }
 
   function screenPosition(room, lightId) {
@@ -388,13 +390,15 @@ Panel {
         && isFinite(saved.x) && isFinite(saved.y)) {
       return root.roomPosition(saved)
     }
+    var bridgePositions = (root.screenBridgePositions || {})[room.id] || room.screenPositions || {}
+    if (HueApi.isScreenPosition(bridgePositions[lightId])) return bridgePositions[lightId]
     var lights = root.partyLights(room)
     var index = 0
     for (var i = 0; i < lights.length; i++) {
       if (lights[i].id === lightId) { index = i; break }
     }
-    if (lights.length <= 1) return { x: 0.5, y: 0.1, z: 0.5 }
-    return { x: 0.22 + index / (lights.length - 1) * 0.56, y: 0.1, z: 0.5 }
+    if (lights.length <= 1) return { x: 0.5, y: 0, z: 0.5 }
+    return { x: 0.22 + index / (lights.length - 1) * 0.56, y: 0, z: 0.5 }
   }
 
   function setScreenPosition(roomId, lightId, x, y, z) {
@@ -841,6 +845,7 @@ Panel {
   property var pendingMusicOptions: ({})
   property var flushedMusicOptions: ({})
   property var screenRooms: ({})
+  property var screenBridgePositions: ({})
   property var screenOptions: ({})
   property var savedScreenOptions: ({})
   property var pendingScreenOptions: ({})
@@ -890,6 +895,7 @@ Panel {
         root.partyLightIds = partyProc.running ? status.lights || [] : []
         root.musicRooms = partyProc.running ? status.musicRooms || {} : {}
         root.screenRooms = partyProc.running ? status.screenRooms || {} : {}
+        root.screenBridgePositions = partyProc.running ? status.screenBridgePositions || {} : {}
         root.musicBeats = partyProc.running ? status.musicBeats || {} : {}
         root.musicTracking = partyProc.running ? status.musicTracking || {} : {}
         root.partyError = partyProc.running ? status.error || "" : ""
@@ -908,6 +914,7 @@ Panel {
       root.partyLightIds = []
       root.musicRooms = {}
       root.screenRooms = {}
+      root.screenBridgePositions = {}
       root.musicBeats = {}
       root.musicTracking = {}
       root.partyError = "Party Mode stopped; reconnecting…"
